@@ -102,10 +102,11 @@ def export_tags(tags, group_name, show=False):
         # plot: raw faint, smoothed solid
         fig, ax = plt.subplots()
         ax.plot(steps, vals, alpha=0.3, label="raw")
-        ax.plot(steps, smooth(vals), label="smoothed")
+        #ax.plot(steps, smooth(vals), label="smoothed")
         ax.set_title(tag)
         ax.set_xlabel("iteration")
         ax.set_ylabel(tag.split("/")[-1])
+        ax.set_yscale("log")
         ax.grid(True, alpha=0.3)
         ax.legend()
         fig.tight_layout()

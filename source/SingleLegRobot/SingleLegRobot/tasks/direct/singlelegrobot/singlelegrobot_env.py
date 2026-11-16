@@ -146,9 +146,9 @@ class SinglelegrobotEnv(DirectRLEnv):
             r = self.mount_state()[0][:, :2]
             r = r / r.norm(dim=-1, keepdim=True).clamp(min=1e-6)
             return torch.stack((-r[:, 1], r[:, 0], torch.zeros_like(r[:, 0])), dim=-1)    # z x r: +x at the start
-        fwd = torch.zeros(self.num_envs, 3, device=self.device)
+        fwd = torch.zeros(self.num_envs, 3, device=self.device) 
         fwd[:, 0] = 1.0
-        return fwd
+        return fwd * self.cfg.travel_direction
 
     def slider_z(self) -> torch.Tensor:
         """Body (leg mount) height relative to its start height [m]."""

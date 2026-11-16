@@ -101,8 +101,8 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     stand_z = -0.06                    # [m] slider position when standing on hip 0.80 / knee 0.85 with the planar
                                        #     URDF (pz_z starts at 0.42); check with zero_agent, the leg sags a little
     collapse_drop = 0.10               # [m] carriage more than this below stand_z = collapsed
-    start_height = 0.42                # [m] leg mount height at the start (boom pivot height / pz_z origin)
-
+    start_height = 0.3257                # [m] leg mount height at the start (boom pivot height / pz_z origin)
+    travel_direction = -1              # -1 means reverse direction
     # ---- "other legs" support (must match the REAL rig you build) ----
     support_mode = "none"              # real boom: nothing holds the leg between pushes (counterweight is in the URDF)
                                        # "active": virtual other legs in swing (supported trot) | "passive": constant
@@ -116,7 +116,7 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     swing_height_range = (0.03, 0.07)  # [m]  peak foot height in swing
     duty_factor = 0.4                  # share of each cycle on the ground: < 0.5 = hopping with a flight phase
                                        # (supported trot ~0.55)
-    fwd_speed_range = (0.1, 0.4)       # [m/s] commanded forward speed (planar rig). Flip the sign if the leg looks
+    fwd_speed_range = (-0.4, -0.1)       # [m/s] commanded forward speed (planar rig). Flip the sign if the leg looks
                                        #       "backwards-kneed" compared with how it sits on the dog
 
     # ---- disturbances ----

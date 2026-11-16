@@ -10,12 +10,13 @@
              └─ rail_link  (rail carriage)
                  └─ pz_z  (prismatic, vertical, no motor) the body can move up / down
                      └─ mount_link  (slider carriage; its mass is set by the env to the leg's share of the dog)
-                         └─ mount_joint (fixed)  flips the SolidWorks leg down and turns the hip housing 90 deg so its bracket faces backward
+                         └─ mount_joint (fixed)  flips the SolidWorks leg down, turns the housing 90 deg, turns the leg 180 deg (knee
+                           trailing) and puts the hip joint exactly at the end of the boom
                              └─ base_link -> hip_joint -> hip_link -> knee_joint -> knee_link -> foot_joint -> foot_link
-       Standing pose hip 0.80 / knee 0.85: foot ~0.36 m below the carriage, ~4 cm ahead of the hip. -->
+       Standing pose hip -0.771 / knee 0.85: foot ~0.27 m below the hip, ~4 cm behind it. -->
     <!-- ===== Radial boom planarizer (added for Isaac Lab) =====
        radius 1.5 m, boom 2.0 kg, counterweight 6.8 kg at 0.3 m behind the post,
-       pivot 0.42 m above the ground (the leg's carriage starts at this height). -->
+       pivot 0.3257 m above the ground (the leg's carriage = hip joint starts at this height). -->
   <link name="post_base">
     <inertial>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -23,13 +24,13 @@
       <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01" />
     </inertial>
     <visual>
-      <origin xyz="0 0 0.21" rpy="0 0 0" />
-      <geometry><cylinder radius="0.03" length="0.42" /></geometry>
+      <origin xyz="0 0 0.1628" rpy="0 0 0" />
+      <geometry><cylinder radius="0.03" length="0.3257" /></geometry>
     </visual>
   </link>
   <joint name="pz_yaw" type="continuous">
     <!-- boom swings around the post: tip speed = radius x yaw rate = the leg's forward speed -->
-    <origin xyz="0 0 0.42" rpy="0 0 0" />
+    <origin xyz="0 0 0.3257" rpy="0 0 0" />
     <parent link="post_base" />
     <child link="yaw_link" />
     <axis xyz="0 0 1" />
@@ -99,8 +100,8 @@
     name="mount_joint"
     type="fixed">
     <origin
-      xyz="-0.0966388 0 -0.0924512"
-      rpy="0 -1.57079633 3.14159265" />
+      xyz="0.0945450 0.0576910 0.0020938"
+      rpy="0 -1.57079633 0" />
     <parent
       link="mount_link" />
     <child
@@ -200,7 +201,7 @@
     <axis
       xyz="-1 0 0" />
     <limit
-      lower="-1" 
+      lower="-3.14" 
       upper="1.5708"
       effort="18.25"
       velocity="38.01327" />
