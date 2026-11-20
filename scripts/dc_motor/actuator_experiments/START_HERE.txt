@@ -1,0 +1,123 @@
+NEW TRAINING TRIAL — FULL HOPPING ENVIRONMENT, 24 V DC ACTUATORS
+
+FILES TO TRANSFER
+
+Use single_leg_dc_motor_24v_fresh_training.zip (the generic
+single_leg_dc_motor_24v.zip contains the same updated files).
+Extract it into Eric's Linux home folder to create ~/actuator_experiments.
+If that folder already exists, replace the supplied scripts/configs with this
+version. Existing result folders are not included in the ZIP or overwritten by
+new runs. Keep any custom motor JSON separately before replacing supplied files.
+
+STEPS
+
+1. Activate the same Isaac Lab environment that already runs SingleLegRobot.
+   Use the intended current project checkout and robot model on Eric's machine.
+2. Start the new training trial:
+
+     bash ~/actuator_experiments/run_24v_hopping.sh
+
+3. Training runs WITHOUT a simulation window. The console should say:
+     Starting NEW PPO training from random weights; no checkpoint will be loaded.
+   The full hopping task still simulates physics and learns; only the window is disabled.
+4. Let training run. The chosen 1200 iterations are an initial budget, not a
+   guarantee that hopping will converge. Keep the console log if startup fails.
+5. After successful training, the launcher AUTOMATICALLY opens a window with
+   one robot running the final saved DC policy for 60 simulated seconds.
+   No second command or checkpoint path is needed. It selects the highest
+   numbered model_*.pt from this launch only (final saved, not necessarily best).
+   Playback performs no training and restores the saved DC actuator limits/gains
+   and task settings, including configured randomizations. Eric's installed
+   project code must still match the training run.
+6. Return the whole dc_24v_hopping_* results folder. It contains training/ plus
+   a trained_dc_playback_* folder with playback trace and console log.
+
+If training fails or is interrupted, automatic playback does not start. If
+playback fails after training succeeds, saved training results are kept.
+To watch again or retry playback:
+  bash ~/actuator_experiments/play_trained_dc.sh
+Paste the full path to the new model_*.pt when prompted. Keep env.yaml and
+agent.yaml beside it in the training/TIMESTAMP folder.
+
+STARTING SETTINGS
+
+  Mode: fresh PPO training; no checkpoint prompt, load or resume.
+  Actuators: explicit DCMotorCfg on hip/knee; original rig actuators retained.
+  Motor profile: motor_24v.json, a provisional 24 V datasheet approximation.
+  Torque cap: 6.73 N*m; envelope intercept proxy: 15.53 N*m; speed proxy: 323 RPM.
+  Kp: 42; Kd: 3.5 on both leg joints.
+  Parallel environments: 64.
+  PPO iterations: 1200.
+  Seed: 42.
+  Display: windowless training, then automatic windowed playback.
+
+The installed project's reward weights, observations, support mode, action
+scaling, physics timestep and PPO hyperparameters are used. Motor-gain
+randomization is disabled so Kp/Kd remain fixed; other task training
+randomizations remain. No different gait reward or learning rate was selected.
+Unlike checkpoint comparison, training does not fix commands at range midpoints
+or disable the task's other randomizations. Each run saves its effective configs.
+
+The 6.73 N*m cap can constrain takeoff: this is a trial under that selected limit,
+not proof of the physical motor's peak hopping capability. Confirm the driver
+limits and torque-speed curve before treating the model as hardware-calibrated.
+
+OPTIONAL COMMANDS
+
+Explicit windowless training followed by automatic GUI playback (the default):
+  bash ~/actuator_experiments/run_24v_hopping.sh --headless
+
+Train without opening any window, including afterward (e.g. SSH without display):
+  bash ~/actuator_experiments/run_24v_hopping.sh --headless --no-play
+
+Train, then automatically watch for five simulated minutes:
+  PLAY_SECONDS=300 bash ~/actuator_experiments/run_24v_hopping.sh
+
+Train with a window if desired:
+  bash ~/actuator_experiments/run_24v_hopping.sh --gui
+
+Watch a saved DC policy for longer (five simulated minutes):
+  bash ~/actuator_experiments/play_trained_dc.sh --seconds 300
+
+Start a NEW 3000-iteration trial without a window:
+  MAX_ITERATIONS=3000 bash ~/actuator_experiments/run_24v_hopping.sh --headless
+This starts over; it does not continue a previous run.
+
+Reduce the parallel environment count if GPU memory is insufficient:
+  NUM_ENVS=16 bash ~/actuator_experiments/run_24v_hopping.sh
+
+Repeat a NEW trial with a different random seed:
+  SEED=43 bash ~/actuator_experiments/run_24v_hopping.sh --headless
+
+Use Isaac Lab's bundled interpreter (replace with the actual path):
+  ISAACLAB_SH=/absolute/path/to/IsaacLab/isaaclab.sh bash ~/actuator_experiments/run_24v_hopping.sh
+
+Parameter preview without launching Isaac (also works on Mac):
+  bash ~/actuator_experiments/run_24v_hopping.sh --describe
+
+RESULTS
+
+A unique dc_24v_hopping_DATE_TIME_RANDOM folder is created inside the script folder
+for every run. It contains console.log, motor_24v.json and source snapshots.
+Its trained_dc_playback_* subfolder contains the automatic playback outputs.
+Its training/ subfolder contains a timestamped run with model_*.pt checkpoints,
+training logs, env.yaml, agent.yaml, settings.json and run_status.json.
+Agent config records resume=false; settings record fresh initialization and no
+loaded checkpoint. An interrupted run keeps previously saved checkpoints; the
+last unfinished work may not have a checkpoint.
+
+Use the same training budget, task configuration and multiple seeds for a later
+comparison of newly trained implicit/DC policies. Replaying an old implicit
+policy under a DC actuator answers a different question.
+
+OLDER TOOLS STILL INCLUDED
+
+compare_checkpoint.sh still works with an OLD IMPLICIT-trained checkpoint:
+  bash ~/actuator_experiments/compare_checkpoint.sh
+It replays that same old policy under implicit and DC actuators. It does not
+accept the new DC-trained checkpoint as an implicit baseline, and it does not
+compare two independently trained policies. See CHECKPOINT_COMPARISON.txt.
+run_24v_tests.sh: isolated joint steps. Neither is the train-then-watch workflow. Use play_trained_dc.sh to watch the NEW DC policy.
+
+Offline configuration/launcher checks pass. Isaac/GPU training cannot run on this
+Mac; Eric's first run remains the integration test. No GitHub files were edited.

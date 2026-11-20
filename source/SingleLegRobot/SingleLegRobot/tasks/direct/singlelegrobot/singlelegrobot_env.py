@@ -105,6 +105,7 @@ class SinglelegrobotEnv(DirectRLEnv):
         self._distance_sum = torch.zeros(n, device=self.device)
         self._episode_sums: dict[str, torch.Tensor] = {}
         self._debug_steps = 0
+        self._tau_sq_avg = torch.zeros(n, len(self.dof_idx), device=self.device)
 
         print(f"[INFO] Leg joints controlled by the policy: {dof_names}")
         print(f"[INFO] Links: {self.robot.body_names}")
@@ -210,6 +211,8 @@ class SinglelegrobotEnv(DirectRLEnv):
         tau = self.robot.data.applied_torque[:, self.dof_idx]
         self._step_energy += self.motor_power() * self.physics_dt
         self._tau_sq_sum += tau**2 * self.physics_dt
+        a = min(self.physics_dt / self.cfg.torque_rms_window_s, 1.0)
+        self._tau_sq_avg = (1 - a) * self._tau_sq_avg + a * tau**2
 
     def _apply_support(self):
         """Virtual 'other legs': an upward force on the carriage."""
@@ -287,7 +290,9 @@ class SinglelegrobotEnv(DirectRLEnv):
         gait_match = (contact == stance).float()
         slip = torch.norm(sole_vel[:, :2], dim=-1) * contact.float()
         vx = self.slider_vx()
-
+        over = (self._tau_sq_avg.clamp(min=0.0).sqrt() - self.cfg.torque_rms_limit).clamp(min=0.0) #clamps the value before it gets to 0
+        
+        
         dt = self.step_dt
         dz = z - self.cfg.stand_z
         if self.cfg.height_mode == "floor":      # hopping: rising into a flight is fine, only sagging below costs
@@ -304,11 +309,18 @@ class SinglelegrobotEnv(DirectRLEnv):
             * self.cfg.rew_action_rate * dt,
             "collapse": self.reset_terminated.float() * self.cfg.rew_collapse,
             "track_vel": torch.exp(-torch.square(vx - self.fwd_cmd) / self.cfg.vel_sigma**2) * self.cfg.rew_track_vel * dt,
+            "torque_rms": (over**2).sum(dim=1) * self.cfg.rew_torque_rms * self.step_dt
         }
+                
+
         for k, v in rewards.items():
             if k not in self._episode_sums:
                 self._episode_sums[k] = torch.zeros(self.num_envs, device=self.device)
             self._episode_sums[k] += v
+            if not torch.isfinite(v).all():
+                            bad = (~torch.isfinite(v)).nonzero().flatten()[:3]
+                            print(f"[NaN] reward '{k}' in envs {bad.tolist()} | tau_sq_avg {self._tau_sq_avg[bad].tolist()} "
+                                  f"| joint_pos {self.robot.data.joint_pos[bad][:, self.dof_idx].tolist()} | z {z[bad].tolist()}")
 
         # ---- metrics ----
         self._height_err_sum += torch.abs(dz)
@@ -382,6 +394,7 @@ class SinglelegrobotEnv(DirectRLEnv):
         self.push_timer[env_ids] = torch.empty(k, device=self.device).uniform_(*self.cfg.push_interval_s)
         self.actions[env_ids] = 0.0
         self.prev_actions[env_ids] = 0.0
+        self._tau_sq_avg[env_ids] = 0.0
 
         # ---- robot back to the start (standing pose, carriage at its start height) ----
         root = self.robot.data.default_root_state[env_ids]

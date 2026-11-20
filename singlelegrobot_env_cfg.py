@@ -103,6 +103,9 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     collapse_drop = 0.10               # [m] carriage more than this below stand_z = collapsed
     start_height = 0.42                # [m] leg mount height at the start (boom pivot height / pz_z origin)
 
+    torque_rms_limit = 5.46            # N-m
+    torque_rms_window_s = 1.0
+    rew_torque_rms = 1.0               # weight: tune
     # ---- "other legs" support (must match the REAL rig you build) ----
     support_mode = "none"              # real boom: nothing holds the leg between pushes (counterweight is in the URDF)
                                        # "active": virtual other legs in swing (supported trot) | "passive": constant

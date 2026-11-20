@@ -1,0 +1,81 @@
+24 V UPDATE VALIDATION — 2026-11-16
+
+PASS: 6 offline unit tests, including default 24 V selection, transferred JSON
+consistency, torque/speed units, clipping bounds and preservation of rig groups.
+PASS: Python syntax checks and Bash launcher syntax check.
+PASS: launcher --describe from a different working directory using real Python.
+PASS: 72,721 speed/torque combinations for the 24 V profile matched the published
+Isaac Lab v2.3.2 DCMotor._clip_effort method executed with CPU torch tensors.
+PASS: launcher orchestration with a stub interpreter: paths containing spaces,
+hip then knee ordering, and failure stopping the batch before the next test.
+
+NOT TESTED HERE: Isaac Sim physics, GPU execution, live project compatibility,
+training, stability, or agreement with physical motor response. Those require
+Eric's Linux environment and, for model validation, hardware measurements.
+
+Confirmed: user says the hardware is 24 V.
+Initial limits: manufacturer's Chinese product page 24 V column, read Nov 16.
+Unconfirmed: actual driver/current limit/winding match and measured torque-speed
+curve. The profile is a datasheet approximation. See IMPLEMENTATION_GUIDE.txt.
+
+FULL HOPPING LAUNCHER UPDATE
+
+PASS: run_24v_hopping.sh syntax and --describe with real Python from a different
+working directory. All 6 existing configuration tests still pass.
+PASS: launcher tests using a stub interpreter and the real Python argument parser:
+  - Defaults to train mode, 24 V, GUI, 64 environments, 1000 iterations, Kp42/Kd3.5.
+  - Headless option and environment-count/iteration overrides reach the runner.
+  - Paths containing spaces and the bundled isaaclab.sh interpreter route work.
+  - Console output is retained and failed training returns a nonzero exit code.
+  - Passing --mode probe to this launcher is rejected.
+These are launcher/configuration tests, not an Isaac physics or training run.
+
+CHECKPOINT COMPARISON UPDATE
+
+PASS: 13 offline tests total (7 new comparison tests plus 6 configuration tests).
+Checks cover saved YAML discovery, paths with spaces, safe tuple/slice loading,
+equal gains/evaluation settings, checkpoint-specific child commands, refusal to
+silently use missing configs, prompted two-process orchestration with original
+checkpoint preservation, recurrent-state reset calls, pre-reset terminal-state
+logging, and completed versus partial episode accounting.
+PASS: actual previously supplied env.yaml/agent.yaml load with the new YAML reader.
+PASS: Python and Bash syntax checks.
+The process and telemetry tests use stubs, not Isaac. No checkpoint inference,
+physics, GPU playback, or hardware validation was possible on this Mac.
+
+CURRENT TRIAL: FRESH TRAINING
+
+PASS: 14 offline tests total. The added test confirms resume is disabled and
+checkpoint selectors cleared without mutating the registered PPO configuration.
+PASS: launcher defaults and SEED/NUM_ENVS/MAX_ITERATIONS overrides reach the
+training parser; each launch creates a distinct results folder and snapshots.
+PASS: nonzero failures propagate and --checkpoint is rejected by the fresh
+training launcher. Shell syntax and real-Python parameter preview pass.
+The launcher tests use a stub interpreter. No Isaac/GPU training has run here.
+
+TRAINING BUDGET CORRECTION
+Default launcher and direct Python training budget updated to 1200 iterations,
+matching the user's existing training practice. Earlier 1000-iteration entries
+above describe the previous launcher version.
+
+WINDOWLESS TRAINING THEN DC PLAYBACK UPDATE
+
+PASS: 17 offline tests total, including saved DC configuration schema restoration,
+prompted playback with copied checkpoint/configs, and rejection of an implicit
+checkpoint for the new DC-only playback command. Original checkpoints preserved.
+PASS: Python and shell syntax; windowless default and explicit --headless; --gui
+override; 1200-iteration budget; unique output directories; playback --help from
+another working directory. Launcher and playback orchestration use stubs.
+Earlier GUI-default entries describe older versions of the launcher.
+NOT TESTED HERE: Isaac/GPU training, checkpoint inference, physics or rendering.
+
+AUTOMATIC TRAIN-THEN-PLAY UPDATE
+
+PASS: 20 offline tests, including existing comparison regression tests.
+New checks cover numeric final-checkpoint selection scoped to one trial; missing,
+ambiguous and interrupted-run rejection; successful training followed by GUI
+playback; propagation of seed/duration; --no-play; failure handling at either
+stage; and --describe without launching playback. Bash chaining uses stubs.
+PASS: Python compilation, shell syntax, ZIP integrity and extracted help/preview.
+Reference: current GitHub scripts/rsl_rl/play.py checked read-only.
+No actual Isaac/GPU training, inference or rendering was run on this Mac.

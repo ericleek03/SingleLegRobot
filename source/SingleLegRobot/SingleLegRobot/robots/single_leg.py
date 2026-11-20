@@ -10,7 +10,7 @@ MOUNT_HEIGHT = 0.0                      # the rig's base sits on the ground [m]
 
 STIFFNESS = 42.0                        # PD position gain [N*m/rad]
 DAMPING = 3.5                           # PD velocity gain [N*m*s/rad]
-EFFORT_LIMIT = 18.25                    # motor torque limit [Nm]
+EFFORT_LIMIT = 15                    # motor torque limit [Nm]
 VELOCITY_LIMIT = 363 * (2 * 3.14159 / 60)   # motor velocity limit [rad/s]
 ARMATURE = 0.006
 
@@ -31,7 +31,7 @@ DEFAULT_JOINT_POSITIONS = {"hip_joint": -0.771 if _bracket_back else 0.80, "knee
 # the ground instead of dropping 6 cm at every reset (1.5 m x sin 0.04 = 6 cm)
 INIT_JOINT_POS = dict(DEFAULT_JOINT_POSITIONS)
 if "pz_pitch" in _JOINTS:
-    INIT_JOINT_POS.update({"pz_pitch": 0.04, "pz_level": -0.04})
+    INIT_JOINT_POS.update({"pz_pitch": 0.1203, "pz_level": -0.1203})
 
 
 def count_moving_joints() -> int:

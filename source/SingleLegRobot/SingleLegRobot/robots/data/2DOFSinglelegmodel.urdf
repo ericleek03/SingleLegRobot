@@ -15,8 +15,9 @@
                              └─ base_link -> hip_joint -> hip_link -> knee_joint -> knee_link -> foot_joint -> foot_link
        Standing pose hip -0.771 / knee 0.85: foot ~0.27 m below the hip, ~4 cm behind it. -->
     <!-- ===== Radial boom planarizer (added for Isaac Lab) =====
-       radius 1.5 m, boom 2.0 kg, counterweight 6.8 kg at 0.3 m behind the post,
-       pivot 0.3257 m above the ground (the leg's carriage = hip joint starts at this height). -->
+       measured rig: boom 54.5 in (1.3843 m) from the post axis to the hip, post 17 in (0.4318 m) tall,
+       counterweight 15 lb (6.8 kg) at 13 in (0.3302 m) behind the post, boom arm ~2.0 kg (estimate).
+       The pivot is above the standing hip height, so the boom tilts down ~0.12 rad when the leg stands. -->
   <link name="post_base">
     <inertial>
       <origin xyz="0 0 0" rpy="0 0 0" />
@@ -24,13 +25,13 @@
       <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01" />
     </inertial>
     <visual>
-      <origin xyz="0 0 0.1628" rpy="0 0 0" />
-      <geometry><cylinder radius="0.03" length="0.3257" /></geometry>
+      <origin xyz="0 0 0.2159" rpy="0 0 0" />
+      <geometry><cylinder radius="0.03" length="0.4318" /></geometry>
     </visual>
   </link>
   <joint name="pz_yaw" type="continuous">
     <!-- boom swings around the post: tip speed = radius x yaw rate = the leg's forward speed -->
-    <origin xyz="0 0 0.3257" rpy="0 0 0" />
+    <origin xyz="0 0 0.4318" rpy="0 0 0" />
     <parent link="post_base" />
     <child link="yaw_link" />
     <axis xyz="0 0 1" />
@@ -45,7 +46,7 @@
     </inertial>
   </link>
   <joint name="pz_pitch" type="revolute">
-    <!-- boom tilts: +pitch lowers the tip. +-0.35 rad = about +-0.52 m of vertical travel -->
+    <!-- boom tilts: +pitch lowers the tip. +-0.35 rad = about +-0.47 m of vertical travel -->
     <origin xyz="0 0 0" rpy="0 0 0" />
     <parent link="yaw_link" />
     <child link="boom_link" />
@@ -55,22 +56,24 @@
   </joint>
   <link name="boom_link">
     <inertial>
-      <origin xyz="0 0.061364 0" rpy="0 0 0" />
+      <origin xyz="0 0.097848 0" rpy="0 0 0" />
       <mass value="8.8" />
-      <inertia ixx="2.078864" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="2.078864" />
+      <inertia ixx="1.934689" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="1.934689" />
     </inertial>
     <visual>
-      <origin xyz="0 -0.75 0" rpy="1.5708 0 0" />
-      <geometry><cylinder radius="0.015" length="1.5" /></geometry>
+      <!-- rod drawn from the counterweight (13 in behind the post) to the hip (54.5 in in front): 67.5 in -->
+      <origin xyz="0 -0.52705 0" rpy="1.5708 0 0" />
+      <geometry><cylinder radius="0.015" length="1.7145" /></geometry>
     </visual>
     <visual>
-      <origin xyz="0 0.3 0" rpy="0 0 0" />
+      <!-- counterweight: 15 lb, 13 in behind the post -->
+      <origin xyz="0 0.3302 0" rpy="0 0 0" />
       <geometry><sphere radius="0.05" /></geometry>
     </visual>
   </link>
   <joint name="pz_level" type="revolute">
     <!-- parallelogram linkage: held at -pz_pitch by the env (stiff PD), so the leg stays upright -->
-    <origin xyz="0 -1.5 0" rpy="0 0 0" />
+    <origin xyz="0 -1.3843 0" rpy="0 0 0" />
     <parent link="boom_link" />
     <child link="mount_link" />
     <axis xyz="1 0 0" />

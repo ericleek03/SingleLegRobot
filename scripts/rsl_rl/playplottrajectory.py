@@ -219,24 +219,29 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             rel = sole - u.robot.data.body_link_pos_w[:, hip]
             q = u.robot.data.joint_pos[0, u.dof_idx]
             qd = u.robot.data.joint_vel[0, u.dof_idx]
+            tau = u.robot.data.applied_torque[0, u.dof_idx]
+            rms = u._tau_sq_avg[0].sqrt()
             rows.append([k * u.step_dt,
                          (rel * u.forward_dir()).sum(-1)[0].item(),   # foot ahead of hip [m]
                          sole[0, 2].item(),                           # foot height [m]
                          float(u.foot_contact()[0]),                  # 1 = on the ground
                          q[0].item(), q[1].item(),                    # hip, knee angle [rad]
-                         qd[0].item(), qd[1].item()])                 # hip, knee speed [rad/s]
+                         qd[0].item(), qd[1].item(),                  # hip, knee speed [rad/s]
+                         tau[0].item(), tau[1].item(),
+                         rms[0].item(), rms[1].item()])                
+                        
         # ---- save CSV + plot into logs/results/<run>/trajectories/ ----
     run = os.path.basename(log_dir)                       # the training run this policy came from
     out_dir = os.path.join("logs", "results", run, "trajectories")
     os.makedirs(out_dir, exist_ok=True)
     out_csv = os.path.join(out_dir, f"foot_{FREQ}Hz_{time.strftime('%Y%m%d_%H%M%S')}.csv")
     np.savetxt(out_csv, rows, delimiter=",", comments="",
-               header="t,foot_x,foot_z,contact,hip_angle,knee_angle,hip_speed,knee_speed")
+               header="t,foot_x,foot_z,contact,hip_angle,knee_angle,hip_speed,knee_speed,hip_torque,knee_torque,hip_torque_rms,knee_torque_rms")
     print(f"saved {out_csv}")
 
                                        # PNG with the same name, next to the CSV
     np.savetxt(out_csv, rows, delimiter=",", comments="",
-               header="t,foot_x,foot_z,contact,hip_angle,knee_angle,hip_speed,knee_speed")
+               header="t,foot_x,foot_z,contact,hip_angle,knee_angle,hip_speed,knee_speed,hip_torque,knee_torque,hip_torque_rms,knee_torque_rms")
     print(f"saved {out_csv}")
     # simulate environment
     while simulation_app.is_running():

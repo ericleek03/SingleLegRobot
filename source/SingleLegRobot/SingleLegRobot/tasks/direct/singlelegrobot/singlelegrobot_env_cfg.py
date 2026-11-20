@@ -98,10 +98,10 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     payload_range = (0.8, 1.2)         # carriage mass randomised to 80..120 %
     mount_mass = None                  # None: dog-load test (the leg carries load_share x body_mass)
                                        # a number [kg]: your real mount hardware, so the counterweight lightens it
-    stand_z = -0.06                    # [m] slider position when standing on hip 0.80 / knee 0.85 with the planar
+    stand_z = -0.1661                    # [m] slider position when standing on hip 0.80 / knee 0.85 with the planar
                                        #     URDF (pz_z starts at 0.42); check with zero_agent, the leg sags a little
     collapse_drop = 0.10               # [m] carriage more than this below stand_z = collapsed
-    start_height = 0.3257                # [m] leg mount height at the start (boom pivot height / pz_z origin)
+    start_height = 0.4318                # [m] leg mount height at the start (boom pivot height / pz_z origin)
     travel_direction = -1              # -1 means reverse direction
     # ---- "other legs" support (must match the REAL rig you build) ----
     support_mode = "none"              # real boom: nothing holds the leg between pushes (counterweight is in the URDF)
@@ -116,9 +116,11 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     swing_height_range = (0.03, 0.07)  # [m]  peak foot height in swing
     duty_factor = 0.4                  # share of each cycle on the ground: < 0.5 = hopping with a flight phase
                                        # (supported trot ~0.55)
-    fwd_speed_range = (-0.4, -0.1)       # [m/s] commanded forward speed (planar rig). Flip the sign if the leg looks
+    fwd_speed_range = (-1.2, -0.6)     # [m/s] commanded forward speed (planar rig). Flip the sign if the leg looks
                                        #       "backwards-kneed" compared with how it sits on the dog
-
+    torque_rms_limit = 5.46            # N-m
+    torque_rms_window_s = -1.0
+    rew_torque_rms = -0.1               # weight: tune
     # ---- disturbances ----
     push_vel = 0.0                     # [m/s] random kick to the carriage's vertical speed; 0 = off (try 0.3 later)
     push_interval_s = (3.0, 6.0)       # [s] time between kicks

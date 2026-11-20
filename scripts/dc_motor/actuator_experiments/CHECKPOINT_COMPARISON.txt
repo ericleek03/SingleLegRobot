@@ -1,0 +1,108 @@
+REPLAY THE OLD CHECKPOINT: IMPLICIT VS DC MOTOR
+
+This tool still works independently of automatic post-training playback.
+Supply an OLD IMPLICIT-trained checkpoint and its matching YAML files.
+It does not compare two separately trained policies and does not accept the new
+DC-trained checkpoint as an implicit baseline. To watch the new DC policy, use
+run_24v_hopping.sh's automatic playback or play_trained_dc.sh afterward.
+
+1. Extract the updated ZIP to ~/actuator_experiments on Eric's Linux computer.
+2. Activate the SAME environment used for the working SingleLegRobot project.
+3. Run:
+
+     bash ~/actuator_experiments/compare_checkpoint.sh
+
+4. Paste the full path to the trained model_*.pt file when prompted, then Enter.
+
+The launcher replays the SAME frozen policy in the full hopping task twice:
+  First: implicit leg actuators, with gains/limits from the saved environment.
+  Then:  DC leg actuators, with the same gains and the provisional 24 V envelope.
+No learning occurs. The original checkpoint is not overwritten. Any format
+conversion operates only on checkpoint copies in the results folder.
+
+Each model runs for 60 SIMULATED seconds, one robot, with a visible window paced
+toward real time. Loading may take longer. The first window closes automatically
+and the second opens. Let both finish; closing a window early aborts comparison.
+
+KEEP THE TRAINING SETTINGS WITH THE CHECKPOINT
+
+The launcher looks for params/env.yaml and params/agent.yaml in the checkpoint's
+run folder, or env.yaml/agent.yaml directly beside the checkpoint. These restore
+the task settings and network/normalization configuration. Runner.load restores
+the weights and normalization state. Use the compatible project/Isaac/RSL-RL versions.
+
+For YAMLs stored elsewhere:
+  bash ~/actuator_experiments/compare_checkpoint.sh --env-config /path/to/env.yaml --agent-config /path/to/agent.yaml
+
+Missing YAMLs cause an error instead of silently using current settings. Only if
+Eric knows the installed task and agent settings match the checkpoint, use:
+  bash ~/actuator_experiments/compare_checkpoint.sh --use-current-config
+That fallback is not a verified reconstruction of the training setup.
+
+If the SAME training URDF moved computers, add:
+  --asset-path /new/location/of/the/original_training_model.urdf
+Use the matching project checkout and geometry. Equal observation dimensions
+alone do not prove their meanings/order are unchanged. An old slider checkpoint
+must not be treated as a boom-policy baseline. The launcher checks actuator-group
+compatibility and rejects weight/architecture mismatches rather than using a
+random policy. It cannot automatically prove semantic compatibility.
+
+COMPARISON CONDITIONS
+
+Both runs retain saved rewards, support mode, action scaling, physics timestep,
+geometry and gains. For repeatable nominal-condition evaluation, both use:
+  - Same seed and environment count.
+  - Nominal payload; motor-gain, armature and foot-material randomization disabled.
+  - No action/observation noise or random pushes.
+  - Fixed gait frequency, swing height and forward command at saved range midpoints.
+This is a standardized evaluation, not all training randomizations. Reset times
+can differ because controllers may fall at different times. GPU physics may
+also have small nondeterministic differences.
+
+The default implicit run retains its original torque cap. DC uses motor_24v.json
+(6.73 N*m command cap, 15.53 N*m envelope proxy, 323 RPM speed proxy). This compares
+BOTH actuator behavior and changed limits. To also set the implicit torque cap
+to 6.73 N*m in a separate comparison:
+  bash ~/actuator_experiments/compare_checkpoint.sh --match-torque-cap
+This does not make implicit speed-dependent or match every solver limit. The
+24 V profile is a datasheet approximation; actual driver/current limits and
+physical torque-speed behavior remain unverified.
+
+OTHER OPTIONS
+
+No window:
+  bash ~/actuator_experiments/compare_checkpoint.sh --headless
+Shorter run (20 simulated seconds per model):
+  bash ~/actuator_experiments/compare_checkpoint.sh --seconds 20
+No prompt:
+  bash ~/actuator_experiments/compare_checkpoint.sh --checkpoint "/full/path/model_1000.pt"
+Bundled interpreter (replace with the actual isaaclab.sh path):
+  ISAACLAB_SH=/absolute/path/to/IsaacLab/isaaclab.sh bash ~/actuator_experiments/compare_checkpoint.sh
+
+RESULTS TO RETURN
+
+Send the entire checkpoint_comparison_* folder created beside the scripts:
+  comparison.csv: implicit vs DC aggregate performance.
+  comparison_status.json: success/failure and original-checkpoint hash check.
+  implicit/ and dc/: console.log, trace.csv, episodes.csv, summary.json,
+                    settings.json, effective env.yaml/agent.yaml, run_status.json.
+  inputs/: copies of checkpoint and supplied configuration files.
+
+Telemetry is sampled at the POLICY rate, after physics but BEFORE automatic
+reset. It includes joint targets/angles/speeds, foot clearance/contact/force,
+body height/velocity, rewards and episode endings. Brief peaks between samples
+can be missed. Implicit torque is an estimate; DC torque is a model command.
+Neither is measured hardware torque. Foot clearance is not body jump height.
+episodes.csv marks incomplete final episodes separately.
+
+The implicit replay should look sensible before interpreting DC performance.
+If not, check checkpoint/task/config compatibility first. The parent checks
+asset/code hashes, gains, masses and timing match between the two replays.
+
+OLDER OPTIONAL LAUNCHERS
+
+run_24v_hopping.sh starts fresh training. It is NOT checkpoint comparison.
+run_24v_tests.sh runs isolated joint steps. Use compare_checkpoint.sh for replay.
+
+Offline tests pass; this Mac cannot run Isaac/GPU playback. Eric's first run
+remains the integration test. Original GitHub files were not edited.

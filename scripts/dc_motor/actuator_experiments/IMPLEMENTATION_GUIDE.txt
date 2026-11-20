@@ -1,0 +1,265 @@
+SINGLE-LEG DC MOTOR EXPERIMENT — UPDATED 2026-11-16 FOR CONFIRMED 24 V
+
+CURRENT TRIAL: FRESH DC MOTOR TRAINING IN THE FULL HOPPING ENVIRONMENT
+
+  bash ~/actuator_experiments/run_24v_hopping.sh
+
+This initializes a new PPO policy, explicitly disables resume, and does not load
+an old checkpoint. The current installed task supplies rewards, observations and
+PPO hyperparameters; the leg actuators use the provisional 24 V DC profile.
+After successful training, playback opens automatically using the final saved
+checkpoint from this run and its saved DC actuator/task configuration. No prompt.
+Use --no-play to skip playback; play_trained_dc.sh remains available to watch later.
+Read START_HERE.txt for the current trial steps. CHECKPOINT_COMPARISON.txt retains
+instructions for the separate optional old-policy comparison.
+
+Main file: single_leg_dc_motor.py
+This is a separate experiment. No GitHub files or existing local robot files
+were edited. It imports Eric's installed task, copies the config in memory,
+then replaces the hip/knee actuator group before constructing the environment.
+
+QUICK START ON ERIC'S LINUX MACHINE
+
+1. Extract single_leg_dc_motor_24v.zip. It contains actuator_experiments/.
+   Place that folder in your home directory, outside the GitHub repository.
+2. Activate the SAME Python environment used to run SingleLegRobot successfully.
+   Do not install a second Isaac Lab or update the working environment for this.
+3. Run the FULL HOPPING environment with the new DC motor actuators:
+     bash ~/actuator_experiments/run_24v_hopping.sh
+4. Return the entire dc_24v_hopping_DATE_TIME_RANDOM folder created inside
+   actuator_experiments. It includes training results, settings and console logs.
+
+This starts fresh PPO training without a simulation window, 64 environments,
+1200 iterations, Kp=42 and Kd=3.5. It does not play an old trained policy.
+Initial motions are untrained; 1200 iterations is not a convergence guarantee.
+Windowless training followed by GUI playback is the default; add --gui to display training. Set NUM_ENVS=16 before the command for less GPU
+memory usage. See START_HERE.txt for the exact commands.
+
+If using Isaac Lab's bundled interpreter instead of an activated Python env:
+  ISAACLAB_SH=/absolute/path/to/IsaacLab/isaaclab.sh bash ~/actuator_experiments/run_24v_hopping.sh
+Replace that absolute path with Eric's actual isaaclab.sh location.
+The launcher works regardless of your terminal's current directory and retains
+the console log for troubleshooting. The older run_24v_tests.sh is still included
+for optional isolated joint tests; it is not the full hopping launcher.
+
+WHAT CHANGES
+
+Before: position target -> implicit PhysX joint drive -> joint motion.
+After:  position target -> explicit PD -> speed-dependent torque clipping
+        -> torque command passed to PhysX -> joint motion.
+
+PD demand = Kp * (desired angle - measured angle)
+          + Kd * (desired velocity - measured velocity) + feedforward torque.
+For the probe, desired velocity and feedforward torque are both zero.
+No derivative of a discontinuous target is computed.
+
+The implementation uses Isaac Lab's DCMotorCfg/DCMotor. It does not substitute
+a homemade motor controller. The scalar torque_bounds helper only checks logs.
+
+The same Kp42/Kd3.5 starting pair is used for both hip and knee. These are starting
+values, not identified optimum gains. Explicit PD can behave differently from
+implicit PD at the same timestep. The previous implicit gain comparison does
+not prove the same response or stability with this explicit actuator.
+
+Only leg_motors changes. The free boom/slider joints and stiff boom leveler keep
+their existing implicit models. The URDF, mounting orientation, and geometry are
+imported from the installed project. Raising/lowering gains on the artificial
+boom leveler is a separate modeling issue.
+
+LIMIT FIELDS (ISAAC LAB 2.3.x)
+
+effort_limit: selected torque/current plateau at the gearbox output, N*m.
+saturation_effort: zero-speed intercept of the linear torque-speed envelope,
+                   N*m at the gearbox output.
+velocity_limit: no-load-speed intercept at the gearbox output, rad/s.
+effort_limit_sim / velocity_limit_sim: solver limits, set high here so they do
+not add a second cap or artificial speed brake. The explicit DCMotor still
+clips its torque command. This is a simulation choice, not a hardware setting.
+
+Isaac initializes explicit joints with zero PhysX stiffness/damping and keeps
+Kp/Kd in the actuator model. Runtime checks verify this, avoiding two concurrent
+PD controllers. Do not set DCMotorCfg stiffness/damping to zero.
+
+The 6:1 gearbox is already reflected in the supplied output specifications.
+Do not multiply torque by six or divide speed by six again. The inherited
+armature value (0.006 before randomization) is retained; it is not newly
+validated by the manufacturer's table.
+
+MOTOR SPECIFICATION STATUS
+
+24 V is now confirmed by the user. Driver board and winding match remain
+unverified. The manufacturer's Chinese GIM8108-6 product page has a separate
+24 V / 48 V specification image. The 24 V column gives:
+  rated torque: 6.73 N*m
+  peak torque: 15.53 N*m
+  maximum output speed: 323 RPM = 33.8245 rad/s
+  rated output speed: 267 RPM
+Source: https://www.steadywin.cn/pd.jsp?id=14 (8108-6.jpg, read 2026-11-16)
+Image: https://14180476.s21i.faiusr.com/2/ABUIABACGAAgxr7y0QYokJL6qwIw1As4rQ8!1500x1500.jpg
+
+The ready-to-run motor_24v.json and the script's DEFAULT profile now use those
+24 V values: a 6.73 N*m command cap, 15.53 N*m envelope-intercept proxy, and
+323 RPM no-load-speed proxy. The old blank motor_24v_template.json was replaced
+by this populated file. No manual editing is needed for the initial simulation.
+
+This is a DATASHEET APPROXIMATION, not a calibrated curve or a verified driver
+configuration. A line through peak torque and maximum speed gives only about
+2.69 N*m at 267 RPM, versus the table's rated 6.73 N*m at that speed. Thus the
+simple envelope may underestimate high-speed drive torque. Use the probe to
+check integration and saturation; do not claim it predicts real hopping height.
+The 6.73 cap limits commands even at zero speed; this profile never commands
+the 15.53 N*m peak. Peak torque duration/thermal behavior is not modeled.
+
+The English page's older GDS810 nominal-48 V table remains available ONLY via
+--reference-48v for reproducing earlier reference experiments. It is not used
+by the new launcher. Neither table establishes your exact driver current limit.
+The shopping page's GIM4315-8 image is unrelated and was not used.
+
+Changing from the old implicit drive's 18.25 N*m cap to this profile's 6.73 cap
+changes both torque availability and actuator model. Do not attribute all
+motion differences to speed dependence. Match gains, caps, loading and timing
+when isolating that effect. Confirm driver settings and measure torque/speed
+before using results to select hardware gains or make motor capability claims.
+Voltage is metadata: dynamics use the supplied torque/speed values. These are
+from the 24 V table, not obtained by halving the old 48 V numbers.
+
+RUNTIME TARGET
+
+Use Eric's existing working Linux Isaac Lab environment and installed
+SingleLegRobot package. The code targets the 2.3.x-style APIs used by the
+reviewed task. The open 'main' docs now use different 3.x field names; this file
+does not port the whole robot task to 3.x. Do not upgrade his environment just
+to run it. Mac supports parameter preview and offline checks, not Isaac physics.
+
+COPY AND RUN
+
+Copy this actuator_experiments folder to ~/actuator_experiments on Eric's Linux
+machine. Activate the SAME environment he uses for the working project. The
+SingleLegRobot package must already be importable in that environment. For a
+bundled environment, replace 'python' with the full path to isaaclab.sh -p.
+
+Preview the 24 V profile (also works on Mac, no Isaac imports):
+  python ~/actuator_experiments/single_leg_dc_motor.py --describe
+
+First physics probe, using the 24 V DATASHEET APPROXIMATION (now the default):
+  python ~/actuator_experiments/single_leg_dc_motor.py --mode probe --joint hip_joint --kp 42 --kd 3.5 --headless
+
+Knee probe:
+  python ~/actuator_experiments/single_leg_dc_motor.py --mode probe --joint knee_joint --kp 42 --kd 3.5 --headless
+
+To select the editable JSON explicitly (the two-probe launcher does this):
+  python ~/actuator_experiments/single_leg_dc_motor.py --motor-spec ~/actuator_experiments/motor_24v.json --mode probe --headless
+
+Editing the JSON changes runs that select it; it does not change the built-in
+default. Use --motor-spec whenever testing your own calibrated values.
+
+The probe commands hold 2 s, +0.10 rad step for 1 s, and return for 1 s.
+Both motors use the requested Kp/Kd; the untested motor holds its nominal target.
+It runs on the installed rig as configured. It is NOT an automatically fixed,
+unloaded fixture and may sag or lose contact. The boom leveler remains active.
+It bypasses policy, auto-resets, gait clock, virtual support and random kicks.
+Payload is fixed at its nominal share, armature/material randomization is off,
+and motor gain randomization is off. Do not rank gains if the initial hold is
+still moving or if different runs have different contact conditions.
+
+Timestep sensitivity test, preserving the 50 Hz policy period if originally set:
+  python ~/actuator_experiments/single_leg_dc_motor.py --mode probe --physics-dt 0.0025 --headless
+
+It logs the simulator's actual clock and checks each step against physics dt.
+Rendering is separated from stepping. A timing mismatch aborts with a clear
+message rather than silently generating misleading response times.
+
+OPTIONAL NEW TRAINING RUN, AFTER THE PROBE LOOKS SENSIBLE
+
+Use the editable 24 V JSON; replace its limits when calibrated:
+  python ~/actuator_experiments/single_leg_dc_motor.py --motor-spec ~/actuator_experiments/motor_24v.json --mode train --num-envs 64 --max-iterations 1200 --headless
+
+Training uses the project's existing PPO configuration, rewards, observations,
+action scaling, rig and support mode. Gain randomization is disabled to retain
+the chosen Kp/Kd. The other training randomizations remain. This launcher starts
+a NEW policy; it does not resume an implicit-drive checkpoint. Running an old
+policy under a new actuator is a separate robustness test, not a fair measure
+of newly trained performance. Save the motor specification with every policy.
+
+RESULTS
+
+Direct runs get a timestamped subfolder in dc_motor_results beside the script.
+The two-probe launcher groups hip/knee results inside one dc_24v_tests_* folder:
+  settings.json: motor spec, gains, runtime checks, masses, inertia, versions,
+                 installed environment file, URDF path and hash.
+  env.yaml: effective environment config.
+  run_status.json: complete/failed and any reason; check this before analysis.
+  trace.csv: probe records (partial file retained if interrupted).
+  agent.yaml, model checkpoints, training logs: training mode.
+
+Probe torque values belong to the interval [time_start_s, time_s]. Requested
+and clipped torque use q_before/qd_before; angle/speed are measured AFTER the
+interval. The applied_command_Nm is the explicit actuator's commanded torque,
+not a measured hardware shaft torque or total joint reaction force. Saturation
+is visible when requested_Nm differs from applied_command_Nm. The previous
+plot_step_tests.py expects a different CSV schema; do not pass this trace to it
+without updating the columns.
+
+INTEGRATE INTO A COPY OF YOUR EXISTING TRAIN/PLAY LAUNCHER
+
+Put this directory on Python's module search path, then after resolving env_cfg
+and BEFORE gym.make, insert:
+
+  import json
+  from pathlib import Path
+  from single_leg_dc_motor import MotorSpec, configure_dc_motor
+  spec = MotorSpec(**json.loads(Path('/absolute/path/to/motor.json').read_text()))
+  env_cfg = configure_dc_motor(env_cfg, spec, kp=42.0, kd=3.5)
+  env = gym.make(args_cli.task, cfg=env_cfg, ...)
+
+The existing set_joint_position_target calls remain. Isaac computes explicit
+torque each time scene.write_data_to_sim is called (normally every physics
+step); the PPO target is held between policy updates. For 200 Hz physics and
+50 Hz policy, there are four actuator updates per action, not one.
+
+WHAT THIS MODEL DOES NOT INCLUDE
+
+It approximates the brushless geared motor/driver with a DC torque-speed
+envelope. It does not simulate FOC/PWM, winding electrical transients, thermal
+accumulation, finite peak-torque duration, backlash, encoder noise, battery sag,
+communication latency, or actual current-controller behavior. The task's
+existing energy estimate remains an approximation and was not recalibrated.
+Changing effort_limit to a peak rating would allow that cap indefinitely;
+DCMotor does not automatically enforce continuous-versus-burst duty cycles.
+
+CHECKS PERFORMED HERE
+
+Offline syntax, parameter validation, unit conversion, four-quadrant clipping,
+config-copy isolation and rig-preservation checks are run on the Mac. The
+diagnostic torque envelope is compared to the published v2.3.2 DCMotor clipping
+implementation on CPU. No Isaac physics/GPU or PPO run is possible on this Mac;
+Eric's first probe is the integration test. Do not interpret offline checks as
+proof of simulated stability or hardware validity.
+
+The original 48 V reference calculation was checked against 218,163 speed,
+torque and cap combinations. The 24 V update adds tests for default selection,
+JSON consistency, unit conversion and the new envelope. See VALIDATION.txt
+for the results of the updated checks. No Isaac physics run has been performed
+on this Mac.
+
+REFERENCES
+
+https://github.com/ericleek03/SingleLegRobot/tree/4d19a684027fb790d9e3c270fc40904dae0b709c
+https://isaac-sim.github.io/IsaacLab/v2.3.2/source/api/lab/isaaclab.actuators.html#dc-motor-actuator
+https://github.com/isaac-sim/IsaacLab/blob/v2.3.2/source/isaaclab/isaaclab/actuators/actuator_pd.py
+https://github.com/isaac-sim/IsaacLab/blob/v2.3.2/source/isaaclab/isaaclab/assets/articulation/articulation.py
+https://www.steadywin.cn/en/pd.jsp?id=14
+
+https://www.steadywin.cn/pd.jsp?id=14
+
+AUTOMATIC PLAYBACK REFERENCE
+
+Checked the project's scripts/rsl_rl/play.py on 2026-11-16 (GitHub blob
+3858f27eb26e902595fbdcf668ad8bba8e7edad1):
+https://github.com/ericleek03/SingleLegRobot/blob/main/scripts/rsl_rl/play.py
+The experiment uses the same RslRlVecEnvWrapper / OnPolicyRunner.load /
+get_inference_policy / env.step pattern. The unmodified GitHub player constructs
+the registered task configuration rather than restoring this experiment's saved
+DC configuration. Our worker restores that configuration before creating the
+environment. Training exits and releases its simulator before GUI playback starts.
+The comparison tool remains a separate old-implicit-policy actuator comparison.

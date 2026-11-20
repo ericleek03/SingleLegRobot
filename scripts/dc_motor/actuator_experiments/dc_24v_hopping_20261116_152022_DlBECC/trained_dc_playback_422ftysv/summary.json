@@ -1,0 +1,17 @@
+{
+  "model": "trained_dc",
+  "seconds_per_env": 59.99999865889549,
+  "num_envs": 1,
+  "reward_per_env_second": 11.966062675664823,
+  "completed_episodes": 6,
+  "mean_completed_episode_return": 119.41861845552921,
+  "terminations": 0,
+  "timeouts": 6,
+  "mean_forward_speed_m_s": -0.10534365888196044,
+  "mean_abs_speed_error_m_s": 0.10859770997109203,
+  "mean_foot_height_m": 0.0007390263080596924,
+  "max_sampled_foot_height_m": 0.005362033843994141,
+  "contact_fraction": 0.6533333333333333,
+  "mean_sampled_foot_force_N": 63.80528629008929,
+  "joint_torque_rms_command_or_estimate_Nm": 5.953416652025866
+}

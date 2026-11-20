@@ -1,0 +1,7 @@
+{
+  "status": "failed",
+  "checkpoint_source": "/home/admin1/SingleLegRobot/scripts/dc_motor/actuator_experiments/dc_24v_hopping_20261116_142351_az4EwS/trained_dc_playback_4yqljtv3/inputs/model_1199.pt",
+  "checkpoint_sha256": "6288b3a6fbd4d4b3d970bb0b6c5771151351afb3ea63c218464f27489af5ad82",
+  "error": "KeyboardInterrupt: ",
+  "original_checkpoint_unchanged": true
+}
