@@ -105,7 +105,14 @@ class SinglelegrobotEnv(DirectRLEnv):
         self._distance_sum = torch.zeros(n, device=self.device)
         self._episode_sums: dict[str, torch.Tensor] = {}
         self._debug_steps = 0
-        self._tau_sq_avg = torch.zeros(n, len(self.dof_idx), device=self.device)
+        self._tau_sq_avg = torch.zeros(n, len(self.dof_idx), device=self.device)   # running torque^2 (RMS penalty)
+        # touchdowns: torque spikes are allowed only in a short window after each landing
+        self._was_contact = torch.ones(n, dtype=torch.bool, device=self.device)
+        self._since_td = torch.ones(n, device=self.device)                # seconds since the last touchdown
+        self._prev_sole_vz = torch.zeros(n, device=self.device)           # foot vertical speed one step earlier
+        self._over_time = torch.zeros(n, device=self.device)              # time above the rating outside impacts
+        self._td_speed_sum = torch.zeros(n, device=self.device)
+        self._touchdowns = torch.zeros(n, device=self.device)
 
         print(f"[INFO] Leg joints controlled by the policy: {dof_names}")
         print(f"[INFO] Links: {self.robot.body_names}")
@@ -146,10 +153,11 @@ class SinglelegrobotEnv(DirectRLEnv):
         if self.rig["type"] == "boom":
             r = self.mount_state()[0][:, :2]
             r = r / r.norm(dim=-1, keepdim=True).clamp(min=1e-6)
-            return torch.stack((-r[:, 1], r[:, 0], torch.zeros_like(r[:, 0])), dim=-1)    # z x r: +x at the start
-        fwd = torch.zeros(self.num_envs, 3, device=self.device) 
-        fwd[:, 0] = 1.0
-        return fwd * self.cfg.travel_direction
+            fwd = torch.stack((-r[:, 1], r[:, 0], torch.zeros_like(r[:, 0])), dim=-1)     # z x r: +x at the start
+        else:
+            fwd = torch.zeros(self.num_envs, 3, device=self.device)
+            fwd[:, 0] = 1.0
+        return fwd * self.cfg.travel_direction          # now applies on the boom too
 
     def slider_z(self) -> torch.Tensor:
         """Body (leg mount) height relative to its start height [m]."""
@@ -284,16 +292,25 @@ class SinglelegrobotEnv(DirectRLEnv):
         step_energy = self._step_energy.clone()
         self._step_energy.zero_()
 
-        # swing reference: a smooth arc from 0 up to the commanded height and back to 0 at touchdown
+        # swing reference: a smooth arc from 0 up to the commanded height and back to 0 at touchdown.
+        # sin^2 is flat at both ends, so the foot is asked to arrive with ~zero downward speed (soft landing)
         s = ((self.phase - self.cfg.duty_factor) / (1.0 - self.cfg.duty_factor)).clamp(0.0, 1.0)
-        h_ref = self.swing_h * torch.sin(math.pi * s) * swing.float()
+        h_ref = self.swing_h * torch.sin(math.pi * s) ** 2 * swing.float()
         gait_match = (contact == stance).float()
         slip = torch.norm(sole_vel[:, :2], dim=-1) * contact.float()
         vx = self.slider_vx()
-        over = (self._tau_sq_avg.clamp(min=0.0).sqrt() - self.cfg.torque_rms_limit).clamp(min=0.0) #clamps the value before it gets to 0
-        
-        
+        over = (self._tau_sq_avg.clamp(min=0.0).sqrt() - self.cfg.torque_rms_limit).clamp(min=0.0)   # RMS above rating
         dt = self.step_dt
+
+        # touchdowns: when the foot lands, and how fast it was coming down just before contact
+        landed = contact & ~self._was_contact
+        td_speed = (-self._prev_sole_vz).clamp(min=0.0) * landed.float()
+        self._since_td = torch.where(landed, torch.zeros_like(self._since_td), self._since_td + dt)
+        in_impact = self._since_td < self.cfg.impact_window_s
+        # torque above the continuous rating is only allowed right after a touchdown (impact spikes)
+        tau = self.robot.data.applied_torque[:, self.dof_idx]
+        tau_over = (tau.abs() - self.cfg.torque_rms_limit).clamp(min=0.0)
+        peak_cost = (tau_over**2).sum(dim=1) * (~in_impact).float()
         dz = z - self.cfg.stand_z
         if self.cfg.height_mode == "floor":      # hopping: rising into a flight is fine, only sagging below costs
             dz = torch.clamp(dz, max=0.0)
@@ -309,18 +326,19 @@ class SinglelegrobotEnv(DirectRLEnv):
             * self.cfg.rew_action_rate * dt,
             "collapse": self.reset_terminated.float() * self.cfg.rew_collapse,
             "track_vel": torch.exp(-torch.square(vx - self.fwd_cmd) / self.cfg.vel_sigma**2) * self.cfg.rew_track_vel * dt,
-            "torque_rms": (over**2).sum(dim=1) * self.cfg.rew_torque_rms * self.step_dt
+            "torque_rms": (over**2).sum(dim=1) * self.cfg.rew_torque_rms * dt,
+            "torque_peak": peak_cost * self.cfg.rew_torque_peak * dt,        # above the rating outside impacts
+            "touchdown": torch.square(td_speed) * self.cfg.rew_touchdown,    # once per landing, so no dt
         }
-                
 
         for k, v in rewards.items():
             if k not in self._episode_sums:
                 self._episode_sums[k] = torch.zeros(self.num_envs, device=self.device)
             self._episode_sums[k] += v
             if not torch.isfinite(v).all():
-                            bad = (~torch.isfinite(v)).nonzero().flatten()[:3]
-                            print(f"[NaN] reward '{k}' in envs {bad.tolist()} | tau_sq_avg {self._tau_sq_avg[bad].tolist()} "
-                                  f"| joint_pos {self.robot.data.joint_pos[bad][:, self.dof_idx].tolist()} | z {z[bad].tolist()}")
+                bad = (~torch.isfinite(v)).nonzero().flatten()[:3]
+                print(f"[NaN] reward '{k}' in envs {bad.tolist()} | tau_sq_avg {self._tau_sq_avg[bad].tolist()} "
+                      f"| joint_pos {self.robot.data.joint_pos[bad][:, self.dof_idx].tolist()} | z {z[bad].tolist()}")
 
         # ---- metrics ----
         self._height_err_sum += torch.abs(dz)
@@ -334,7 +352,12 @@ class SinglelegrobotEnv(DirectRLEnv):
         self._energy_sum += step_energy
         self._vel_err_sum += torch.abs(vx - self.fwd_cmd)
         self._distance_sum += torch.abs(vx) * dt
+        self._over_time += ((tau_over.amax(dim=1) > 0) & ~in_impact).float() * dt
+        self._td_speed_sum += td_speed
+        self._touchdowns += landed.float()
         self.prev_stance = stance.clone()
+        self._was_contact = contact.clone()
+        self._prev_sole_vz = sole_vel[:, 2].clone()
 
         # ---- advance the gait clock for the next step ----
         self.phase = (self.phase + self.step_dt * self.gait_freq) % 1.0
@@ -375,11 +398,15 @@ class SinglelegrobotEnv(DirectRLEnv):
             # cost of transport = battery energy / (moving weight x distance): the standard efficiency number
             lift_dist = (self.moving_weight[env_ids] * self._distance_sum[env_ids]).sum().clamp(min=1e-3)
             extras["Episode/cost_of_transport"] = self._energy_sum[env_ids].sum() / lift_dist
+        extras["Episode/torque_over_frac"] = torch.mean(self._over_time[env_ids] / ep_time)   # want ~0
+        extras["Episode/touchdown_speed_ms"] = (self._td_speed_sum[env_ids].sum()
+                                                / self._touchdowns[env_ids].sum().clamp(min=1.0))
         extras["Episode_Termination/collapsed"] = torch.count_nonzero(self.reset_terminated[env_ids]).item()
         self.extras["log"] = extras
         for buf in (*self._episode_sums.values(), self._height_err_sum, self._gait_match_sum, self._swing_peak,
                     self._clear_short_sum, self._swings, self._impact_peak, self._energy_sum, self._vel_err_sum,
-                    self._distance_sum, self._tau_sq_sum, self._step_energy):
+                    self._distance_sum, self._tau_sq_sum, self._step_energy, self._over_time,
+                    self._td_speed_sum, self._touchdowns):
             buf[env_ids] = 0.0
 
         super()._reset_idx(env_ids)
@@ -395,6 +422,9 @@ class SinglelegrobotEnv(DirectRLEnv):
         self.actions[env_ids] = 0.0
         self.prev_actions[env_ids] = 0.0
         self._tau_sq_avg[env_ids] = 0.0
+        self._since_td[env_ids] = 1.0
+        self._was_contact[env_ids] = True
+        self._prev_sole_vz[env_ids] = 0.0
 
         # ---- robot back to the start (standing pose, carriage at its start height) ----
         root = self.robot.data.default_root_state[env_ids]

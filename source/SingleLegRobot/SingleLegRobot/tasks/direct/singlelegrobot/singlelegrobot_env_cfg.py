@@ -98,11 +98,12 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     payload_range = (0.8, 1.2)         # carriage mass randomised to 80..120 %
     mount_mass = None                  # None: dog-load test (the leg carries load_share x body_mass)
                                        # a number [kg]: your real mount hardware, so the counterweight lightens it
-    stand_z = -0.1661                    # [m] slider position when standing on hip 0.80 / knee 0.85 with the planar
-                                       #     URDF (pz_z starts at 0.42); check with zero_agent, the leg sags a little
+    stand_z = -0.1661                  # [m] body drop from the pivot height (0.4318) to standing (hip 0.2657 m up);
+                                       #     check with zero_agent, the leg sags a little
     collapse_drop = 0.10               # [m] carriage more than this below stand_z = collapsed
-    start_height = 0.4318                # [m] leg mount height at the start (boom pivot height / pz_z origin)
-    travel_direction = -1              # -1 means reverse direction
+    start_height = 0.4318              # [m] boom pivot height (17 in) = leg mount height at the start
+    travel_direction = 1               # keep 1 while fwd_speed_range is negative: the env now applies this on the
+                                       # boom too, so -1 with negative speeds would cancel out (original direction)
     # ---- "other legs" support (must match the REAL rig you build) ----
     support_mode = "none"              # real boom: nothing holds the leg between pushes (counterweight is in the URDF)
                                        # "active": virtual other legs in swing (supported trot) | "passive": constant
@@ -114,13 +115,19 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     # ---- commands (sampled every episode) ----
     gait_freq_range = (2.8, 3.5)       # [Hz] hops per second (2 Hz -> 0.3 s flights, 3 Hz -> 0.2 s)
     swing_height_range = (0.03, 0.07)  # [m]  peak foot height in swing
-    duty_factor = 0.4                  # share of each cycle on the ground: < 0.5 = hopping with a flight phase
-                                       # (supported trot ~0.55)
+    duty_factor = 0.4                  # share of each cycle on the ground: < 0.5 = hopping with a flight phase.
+                                       # With support_mode="none" keep 0.4-0.45: less ground time = more force
+                                       # per stance (weight / duty). Lower it (e.g. 0.35) only with "active".
     fwd_speed_range = (-1.2, -0.6)     # [m/s] commanded forward speed (planar rig). Flip the sign if the leg looks
                                        #       "backwards-kneed" compared with how it sits on the dog
-    torque_rms_limit = 5.46            # N-m
-    torque_rms_window_s = -1.0
-    rew_torque_rms = -0.1               # weight: tune
+
+    # ---- motor limits (GIM8108-6, 24 V: 5.46 N·m continuous, 15 N·m peak) ----
+    torque_rms_limit = 5.46            # [N·m] continuous rating, used by both torque terms
+    torque_rms_window_s = 1.0          # [s] running-RMS window (stand-in for motor heating)
+    rew_torque_rms = -0.3              # per (N·m over the rating)^2 per second, running RMS
+    rew_torque_peak = -0.05            # per (N·m over the rating)^2 per second, instantaneous, outside impacts
+    impact_window_s = 0.04             # [s] after each touchdown where torque spikes are allowed
+    rew_touchdown = -2.0               # per landing, x (downward foot speed just before contact)^2
     # ---- disturbances ----
     push_vel = 0.0                     # [m/s] random kick to the carriage's vertical speed; 0 = off (try 0.3 later)
     push_interval_s = (3.0, 6.0)       # [s] time between kicks
@@ -136,7 +143,7 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     rew_impact = -0.05                 # touchdown force above impact_threshold_bw (dog body weights). Stage 2: -0.1
     impact_threshold_bw = 2.5
     rew_foot_slip = -5.0               # per m/s of sole sliding while in contact. Stage 2: -20
-    rew_action_rate = -0.005           # smooth commands. Stage 2: -0.02
+    rew_action_rate = -0.02           # smooth commands. Stage 2: -0.02
     rew_collapse = -5.0                # once, when it collapses
     rew_track_vel = 3.0                # planar: exp(-(vx - cmd)^2 / vel_sigma^2). 0 on the vertical slider
     vel_sigma = 0.15                   # [m/s]

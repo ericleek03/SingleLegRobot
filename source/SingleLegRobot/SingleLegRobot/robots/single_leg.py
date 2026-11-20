@@ -2,7 +2,7 @@ import os
 import xml.etree.ElementTree as ET
 
 import isaaclab.sim as sim_utils
-from isaaclab.actuators import ImplicitActuatorCfg
+from isaaclab.actuators import ImplicitActuatorCfg, DCMotorCfg
 from isaaclab.assets import ArticulationCfg
 
 URDF_PATH = os.path.join(os.path.dirname(__file__), "data", "2DOFSinglelegmodel.urdf")
@@ -43,13 +43,22 @@ def count_moving_joints() -> int:
 NUM_MOVING_JOINTS = count_moving_joints()
 
 ACTUATORS = {
-    "leg_motors": ImplicitActuatorCfg(
-        joint_names_expr=["(?!pz_).*"],         # every joint EXCEPT the rig (pz_...)
+    # "leg_motors": ImplicitActuatorCfg(
+    #     joint_names_expr=["(?!pz_).*"],         # every joint EXCEPT the rig (pz_...)
+    #     stiffness=STIFFNESS,
+    #     damping=DAMPING,
+    #     armature=ARMATURE,
+    #     effort_limit_sim=EFFORT_LIMIT,
+    #     velocity_limit_sim=VELOCITY_LIMIT,
+    # ),
+    "leg_motors": DCMotorCfg(
+        joint_names_expr=["(?!pz_).*"],     # hip + knee only
+        saturation_effort=18.25,            # [N·m] stall torque: where the torque-speed line starts
+        effort_limit=15.0,                  # [N·m] driver peak limit at 24 V
+        velocity_limit=33.0,                # [rad/s] no-load speed (estimate for 24 V; ~19 if star-wound at 24 V)
         stiffness=STIFFNESS,
         damping=DAMPING,
         armature=ARMATURE,
-        effort_limit_sim=EFFORT_LIMIT,
-        velocity_limit_sim=VELOCITY_LIMIT,
     ),
     "slider": ImplicitActuatorCfg(
         joint_names_expr=["pz_(?!level).*"],    # free rig joints (slider / boom yaw + pitch), NOT the leveler
