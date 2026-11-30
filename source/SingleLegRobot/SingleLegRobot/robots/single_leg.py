@@ -60,6 +60,11 @@ ACTUATORS = {
         damping=DAMPING,
         armature=ARMATURE,
     ),
+    "slider": ImplicitActuatorCfg(
+        joint_names_expr=["pz_(?!level).*"],    # free rig joints (boom yaw + pitch), NOT the leveler
+        stiffness=0.0,                          # no motor: free to move
+        damping=0.05,                           # a little friction
+    ),
   
 }
 if "pz_level" in _JOINTS:
