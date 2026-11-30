@@ -24,41 +24,52 @@ from isaaclab.sensors import ContactSensor
 from isaaclab.sim.spawners.from_files import GroundPlaneCfg, spawn_ground_plane
 from isaaclab.utils.math import quat_apply
 
-from .singlelegrobot_env_cfg import LEG_MASS, SinglelegrobotEnvCfg
+from .singlelegrobot_env_cfg import SinglelegrobotEnvCfg
 
 
 TIP_BODIES = ["mount_link", "base_link", "hip_link", "knee_link", "foot_link"]   # what rides at the leg mount
+LEG_BODIES = TIP_BODIES[1:]                                                       # the leg itself
+MIN_CARRIAGE = 0.05                # [kg] smallest carriage mass PhysX gets (a measured load can be below the URDF's)
 
 
 def read_rig(urdf_path: str) -> dict:
     """Which rig the URDF describes, and (boom) how much static load the boom adds at the leg."""
     root = ET.parse(urdf_path).getroot()
     joints = {j.get("name"): j for j in root.findall("joint")}
+    masses = {link.get("name"): float(link.find("inertial/mass").get("value"))
+              for link in root.findall("link") if link.find("inertial/mass") is not None}
+    leg_mass = sum(masses[b] for b in LEG_BODIES)          # read from the URDF, so it can't go stale
     if "pz_yaw" in joints:
         radius = abs(float(joints["pz_level"].find("origin").get("xyz").split()[1]))
         boom = next(link for link in root.findall("link") if link.get("name") == "boom_link").find("inertial")
         mass = float(boom.find("mass").get("value"))
         com_y = float(boom.find("origin").get("xyz").split()[1])
-        return {"type": "boom", "radius": radius, "extra_mass": mass * (-com_y) / radius}
+        return {"type": "boom", "radius": radius, "extra_mass": mass * (-com_y) / radius, "leg_mass": leg_mass}
     if "pz_x" in joints:
-        return {"type": "rails", "radius": 0.0, "extra_mass": 0.0}
-    return {"type": "vertical", "radius": 0.0, "extra_mass": 0.0}
+        return {"type": "rails", "radius": 0.0, "extra_mass": 0.0, "leg_mass": leg_mass}
+    return {"type": "vertical", "radius": 0.0, "extra_mass": 0.0, "leg_mass": leg_mass}
 
 
 class SinglelegrobotEnv(DirectRLEnv):
     cfg: SinglelegrobotEnvCfg
 
     def __init__(self, cfg: SinglelegrobotEnvCfg, render_mode: str | None = None, **kwargs):
-        # carriage mass = this leg's share of the dog, minus the leg and (boom) the boom's weight felt at the tip.
-        # Set before the event manager is built.
+        # carriage (mount_link) mass so the leg carries the chosen load. Set before the event manager is built.
         self.rig = read_rig(cfg.robot_cfg.spawn.asset_path)
         lo, hi = cfg.payload_range
-        if cfg.mount_mass is None:      # dog-load test: the leg carries exactly its share of the dog
-            share = cfg.body_mass * cfg.load_share
-            base = LEG_MASS + self.rig["extra_mass"]
-            cfg.events.carriage_mass.params["mass_distribution_params"] = (lo * share - base, hi * share - base)
-        else:                           # real-rig match: the mount hardware as it is (counterweight lightens it)
-            cfg.events.carriage_mass.params["mass_distribution_params"] = (lo * cfg.mount_mass, hi * cfg.mount_mass)
+        base = self.rig["leg_mass"] + self.rig["extra_mass"]   # load with a massless carriage (boom/counterweight in)
+        if cfg.rig_load_kg is not None:       # 1. measured on the real rig
+            self.load_mode, target = "measured", cfg.rig_load_kg
+        elif cfg.mount_mass is not None:      # 2. real mount hardware, counterweight from the URDF
+            self.load_mode, target = "mount", base + cfg.mount_mass
+        else:                                 # 3. dog-load test
+            self.load_mode, target = "dog", cfg.body_mass * cfg.load_share
+        # the TOTAL load is randomised by payload_range; the carriage makes up the difference
+        if target * hi - base < MIN_CARRIAGE:
+            raise ValueError(f"load {target:.2f} kg is below what the URDF leg + boom already put on the foot "
+                             f"({base:.2f} kg). Check the scale reading, or the counterweight in the URDF.")
+        rng = (max(lo * target - base, MIN_CARRIAGE), max(hi * target - base, MIN_CARRIAGE))
+        cfg.events.carriage_mass.params["mass_distribution_params"] = rng
         super().__init__(cfg, render_mode, **kwargs)
 
         # ---- indices ----
@@ -77,7 +88,6 @@ class SinglelegrobotEnv(DirectRLEnv):
         # static load at the leg (after the mass randomisation at startup) and the dog's weight
         masses = self.robot.root_physx_view.get_masses().to(self.device)        # (num_envs, num_bodies)
         self.moving_weight = (masses[:, tip_ids].sum(dim=1) + self.rig["extra_mass"]) * 9.81
-        self.dog_weight = self.cfg.body_mass * 9.81
 
         n = self.num_envs
         self.sole_offset = torch.tensor(self.cfg.sole_offset, device=self.device).repeat(n, 1)
@@ -105,6 +115,12 @@ class SinglelegrobotEnv(DirectRLEnv):
         self._distance_sum = torch.zeros(n, device=self.device)
         self._episode_sums: dict[str, torch.Tensor] = {}
         self._debug_steps = 0
+        # speed curriculum: level 0..1 between speed_curriculum_start and fwd_speed_range
+        self.curr_level = float(self.cfg.speed_curriculum_level) if self.cfg.speed_curriculum else 1.0
+        self._curr_steps = 0                       # policy steps since the last check
+        self._curr_err_sum = 0.0                   # summed mean speed error of episodes finished since then
+        self._curr_eps = 0                         # how many episodes finished since then
+        self._curr_collapsed = 0
         self._tau_sq_avg = torch.zeros(n, len(self.dof_idx), device=self.device)   # running torque^2 (RMS penalty)
         # touchdowns: torque spikes are allowed only in a short window after each landing
         self._was_contact = torch.ones(n, dtype=torch.bool, device=self.device)
@@ -113,15 +129,35 @@ class SinglelegrobotEnv(DirectRLEnv):
         self._over_time = torch.zeros(n, device=self.device)              # time above the rating outside impacts
         self._td_speed_sum = torch.zeros(n, device=self.device)
         self._touchdowns = torch.zeros(n, device=self.device)
+        # balanced accuracy of contact vs clock (Optuna score): hits and counts in stance and in swing separately
+        self._stance_steps = torch.zeros(n, device=self.device)
+        self._stance_hits = torch.zeros(n, device=self.device)
+        self._swing_steps = torch.zeros(n, device=self.device)
+        self._swing_hits = torch.zeros(n, device=self.device)
+        # highest value the 1 s running RMS reached this episode (the quantity the torque_rms penalty sees)
+        self._rms_run_peak = torch.zeros(n, len(self.dof_idx), device=self.device)
+        # sim-to-real (both off by default): actions applied action_delay_steps policy steps late, per env
+        self._max_delay = int(self.cfg.action_delay_range[1])
+        self._action_hist = torch.zeros(n, self._max_delay + 1, len(self.dof_idx), device=self.device)
+        self._delay = torch.zeros(n, dtype=torch.long, device=self.device)
+        self._applied_actions = torch.zeros(n, len(self.dof_idx), device=self.device)
+        # observation noise std per entry (same order as _get_observations), scaled by cfg.obs_noise_scale
+        c = self.cfg
+        self._obs_noise_std = torch.tensor(
+            [c.noise_joint_pos] * 2 + [c.noise_joint_vel] * 2 + [0.0] * 6
+            + [0.0, c.noise_body_z, c.noise_body_vz, 0.0, c.noise_body_vx], device=self.device)
 
         print(f"[INFO] Leg joints controlled by the policy: {dof_names}")
         print(f"[INFO] Links: {self.robot.body_names}")
-        target = (f"target {self.cfg.body_mass * self.cfg.load_share:.2f} kg = {self.cfg.load_share} x "
-                  f"{self.cfg.body_mass} kg dog" if self.cfg.mount_mass is None else f"real mount {self.cfg.mount_mass} kg")
+        target = {"measured": f"measured on the rig: {self.cfg.rig_load_kg} kg",
+                  "mount": f"real rig, mount hardware {self.cfg.mount_mass} kg + URDF counterweight",
+                  "dog": f"DOG-LOAD TEST: {self.cfg.load_share} x {self.cfg.body_mass} kg dog"}[self.load_mode]
         print(f"[INFO] Load at the leg mount: {self.moving_weight.mean().item() / 9.81:.2f} kg ({target})")
         print(f"[INFO] Rig: {self.rig['type']}" + (f" (radius {self.rig['radius']} m, boom adds "
               f"{self.rig['extra_mass']:.2f} kg)" if self.rig["type"] == "boom" else "")
-              + f" | support: {self.cfg.support_mode} | speed command {self.cfg.fwd_speed_range} m/s")
+              + f" | support: {self.cfg.support_mode} | speed command {self.cfg.fwd_speed_range} m/s"
+              + (f" (curriculum from {self.cfg.speed_curriculum_start}, level {self.curr_level:.1f})"
+                 if self.cfg.speed_curriculum else ""))
 
     def _setup_scene(self):
         self.robot = Articulation(self.cfg.robot_cfg)
@@ -205,11 +241,15 @@ class SinglelegrobotEnv(DirectRLEnv):
     def _pre_physics_step(self, actions: torch.Tensor) -> None:
         self.prev_actions = self.actions.clone()
         self.actions = actions.clamp(-1.0, 1.0)
+        # newest action in slot 0; each env applies the one from `delay` policy steps ago (delay 0 = no change)
+        self._action_hist = torch.roll(self._action_hist, shifts=1, dims=1)
+        self._action_hist[:, 0] = self.actions
+        self._applied_actions = self._action_hist[torch.arange(self.num_envs, device=self.device), self._delay]
         if self.cfg.push_vel > 0.0:
             self._push_carriage()
 
     def _apply_action(self) -> None:
-        targets = self.robot.data.default_joint_pos[:, self.dof_idx] + self.cfg.action_scale * self.actions
+        targets = self.robot.data.default_joint_pos[:, self.dof_idx] + self.cfg.action_scale * self._applied_actions
         self.robot.set_joint_position_target(targets, joint_ids=self.dof_idx)
         if self.rig["type"] == "boom":      # parallelogram linkage: keep the leg upright while the boom tilts
             pitch = self.robot.data.joint_pos[:, self.pitch_idx]
@@ -221,6 +261,7 @@ class SinglelegrobotEnv(DirectRLEnv):
         self._tau_sq_sum += tau**2 * self.physics_dt
         a = min(self.physics_dt / self.cfg.torque_rms_window_s, 1.0)
         self._tau_sq_avg = (1 - a) * self._tau_sq_avg + a * tau**2
+        self._rms_run_peak = torch.maximum(self._rms_run_peak, self._tau_sq_avg.clamp(min=0.0).sqrt())
 
     def _apply_support(self):
         """Virtual 'other legs': an upward force on the carriage."""
@@ -280,6 +321,8 @@ class SinglelegrobotEnv(DirectRLEnv):
             ),
             dim=-1,
         )
+        if self.cfg.obs_noise_scale > 0.0:
+            obs = obs + torch.randn_like(obs) * self._obs_noise_std * self.cfg.obs_noise_scale
         return {"policy": obs}
 
     # ---------------------------------------------------------------- rewards
@@ -288,7 +331,7 @@ class SinglelegrobotEnv(DirectRLEnv):
         swing = ~stance
         sole_pos, sole_vel = self.sole_state()
         foot_h = sole_pos[:, 2]                                           # ground is at z = 0
-        force_bw = self.foot_force() / self.dog_weight
+        force_bw = self.foot_force() / self.moving_weight       # in multiples of the leg's own static load
         step_energy = self._step_energy.clone()
         self._step_energy.zero_()
 
@@ -312,23 +355,28 @@ class SinglelegrobotEnv(DirectRLEnv):
         tau_over = (tau.abs() - self.cfg.torque_rms_limit).clamp(min=0.0)
         peak_cost = (tau_over**2).sum(dim=1) * (~in_impact).float()
         dz = z - self.cfg.stand_z
-        if self.cfg.height_mode == "floor":      # hopping: rising into a flight is fine, only sagging below costs
+        if self.cfg.rewards.height_mode == "floor":      # hopping: rising into a flight is fine, only sagging below costs
             dz = torch.clamp(dz, max=0.0)
+        # clearance only in swing, and (by default) only while the foot is actually off the ground
+        clear_mask = (swing & ~contact).float() if self.cfg.rewards.clearance_airborne_only else swing.float()
+        # progress: share of the commanded speed reached, 0..1 (moving the wrong way or standing = 0)
+        progress = torch.clamp(vx * torch.sign(self.fwd_cmd) / self.fwd_cmd.abs().clamp(min=0.05), 0.0, 1.0)
         rewards = {
-            "height": torch.exp(-torch.square(dz) / self.cfg.height_sigma**2) * self.cfg.rew_height * dt,
-            "gait": gait_match * self.cfg.rew_gait * dt,
-            "clearance": swing.float() * torch.exp(-torch.square(foot_h - h_ref) / self.cfg.clearance_sigma**2)
-            * self.cfg.rew_clearance * dt,
-            "energy": step_energy * self.cfg.rew_energy,
-            "impact": torch.clamp(force_bw - self.cfg.impact_threshold_bw, min=0.0) * self.cfg.rew_impact * dt,
-            "foot_slip": slip * self.cfg.rew_foot_slip * dt,
+            "height": torch.exp(-torch.square(dz) / self.cfg.rewards.height_sigma**2) * self.cfg.rewards.rew_height * dt,
+            "gait": gait_match * self.cfg.rewards.rew_gait * dt,
+            "clearance": clear_mask * torch.exp(-torch.square(foot_h - h_ref) / self.cfg.rewards.clearance_sigma**2)
+            * self.cfg.rewards.rew_clearance * dt,
+            "energy": step_energy * self.cfg.rewards.rew_energy,
+            "impact": torch.clamp(force_bw - self.cfg.rewards.impact_threshold_bw, min=0.0) * self.cfg.rewards.rew_impact * dt,
+            "foot_slip": slip * self.cfg.rewards.rew_foot_slip * dt,
             "action_rate": torch.sum(torch.square(self.actions - self.prev_actions), dim=1)
-            * self.cfg.rew_action_rate * dt,
-            "collapse": self.reset_terminated.float() * self.cfg.rew_collapse,
-            "track_vel": torch.exp(-torch.square(vx - self.fwd_cmd) / self.cfg.vel_sigma**2) * self.cfg.rew_track_vel * dt,
-            "torque_rms": (over**2).sum(dim=1) * self.cfg.rew_torque_rms * dt,
-            "torque_peak": peak_cost * self.cfg.rew_torque_peak * dt,        # above the rating outside impacts
-            "touchdown": torch.square(td_speed) * self.cfg.rew_touchdown,    # once per landing, so no dt
+            * self.cfg.rewards.rew_action_rate * dt,
+            "collapse": self.reset_terminated.float() * self.cfg.rewards.rew_collapse,
+            "track_vel": torch.exp(-torch.square(vx - self.fwd_cmd) / self.cfg.rewards.vel_sigma**2) * self.cfg.rewards.rew_track_vel * dt,
+            "progress": progress * self.cfg.rewards.rew_progress * dt,
+            "torque_rms": (over**2).sum(dim=1) * self.cfg.rewards.rew_torque_rms * dt,
+            "torque_peak": peak_cost * self.cfg.rewards.rew_torque_peak * dt,        # above the rating outside impacts
+            "touchdown": torch.square(td_speed) * self.cfg.rewards.rew_touchdown,    # once per landing, so no dt
         }
 
         for k, v in rewards.items():
@@ -343,6 +391,10 @@ class SinglelegrobotEnv(DirectRLEnv):
         # ---- metrics ----
         self._height_err_sum += torch.abs(dz)
         self._gait_match_sum += gait_match
+        self._stance_steps += stance.float()
+        self._stance_hits += (stance & contact).float()
+        self._swing_steps += swing.float()
+        self._swing_hits += (swing & ~contact).float()
         swing_start = swing & self.prev_stance
         swing_end = stance & ~self.prev_stance
         self._clear_short_sum += torch.clamp(self.swing_h - self._swing_peak, min=0.0) * swing_end.float()
@@ -363,12 +415,35 @@ class SinglelegrobotEnv(DirectRLEnv):
         self.phase = (self.phase + self.step_dt * self.gait_freq) % 1.0
 
         self._debug_steps += 1
+        if self.cfg.speed_curriculum and self.curr_level < 1.0:
+            self._curr_steps += 1
+            if self._curr_steps * self.step_dt >= self.cfg.speed_curriculum_interval_s:
+                self._update_speed_curriculum()
         if self._debug_steps % 250 == 0:
             print(f"[STATUS] on the clock {gait_match.mean().item() * 100:.0f}% | "
                   f"body height err {torch.abs(z - self.cfg.stand_z).mean().item() * 100:.1f} cm | "
-                  f"power {(step_energy / dt).mean().item():.0f} W | peak force {force_bw.max().item():.1f} BW | "
+                  f"power {(step_energy / dt).mean().item():.0f} W | peak force {force_bw.max().item():.1f} x load | "
                   f"speed {vx.mean().item():.2f} m/s (cmd {self.fwd_cmd.mean().item():.2f})")
         return torch.sum(torch.stack(list(rewards.values())), dim=0)
+
+    # ---------------------------------------------------------------- speed curriculum
+    def speed_range(self) -> tuple[float, float]:
+        """Commanded speed range now: a blend of speed_curriculum_start (level 0) and fwd_speed_range (level 1)."""
+        (s_lo, s_hi), (t_lo, t_hi) = self.cfg.speed_curriculum_start, self.cfg.fwd_speed_range
+        a = self.curr_level
+        return s_lo + a * (t_lo - s_lo), s_hi + a * (t_hi - s_hi)
+
+    def _update_speed_curriculum(self):
+        """Raise the level if the episodes that finished since the last check tracked speed well."""
+        if self._curr_eps > 0:
+            err = self._curr_err_sum / self._curr_eps
+            collapse = self._curr_collapsed / self._curr_eps
+            if err < self.cfg.speed_curriculum_err and collapse < self.cfg.speed_curriculum_max_collapse:
+                self.curr_level = min(1.0, round(self.curr_level + self.cfg.speed_curriculum_step, 6))
+                lo, hi = self.speed_range()
+                print(f"[CURRICULUM] speed error {err:.3f} m/s, collapsed {collapse * 100:.0f} % -> level "
+                      f"{self.curr_level:.1f}, commands {hi:.2f} to {lo:.2f} m/s")
+        self._curr_steps, self._curr_err_sum, self._curr_eps, self._curr_collapsed = 0, 0.0, 0, 0
 
     # ---------------------------------------------------------------- episode end
     def _get_dones(self) -> tuple[torch.Tensor, torch.Tensor]:
@@ -387,9 +462,18 @@ class SinglelegrobotEnv(DirectRLEnv):
                   for k, v in self._episode_sums.items()}
         extras["Episode/body_height_error_cm"] = 100.0 * torch.mean(self._height_err_sum[env_ids] / steps)
         extras["Episode/contact_match"] = torch.mean(self._gait_match_sum[env_ids] / steps)
+        # balanced accuracy: average of "down when the clock says stance" and "up when it says swing", so standing
+        # still scores 0.5 instead of the duty factor + luck that plain contact_match can give
+        stance_acc = self._stance_hits[env_ids] / self._stance_steps[env_ids].clamp(min=1.0)
+        swing_acc = self._swing_hits[env_ids] / self._swing_steps[env_ids].clamp(min=1.0)
+        extras["Episode/balanced_acc"] = torch.mean(0.5 * (stance_acc + swing_acc))
         extras["Episode/clearance_error_cm"] = (100.0 * self._clear_short_sum[env_ids].sum()
                                                 / self._swings[env_ids].sum().clamp(min=1.0))
+        # two torque measures, both worst joint:
+        #   torque_rms_max_Nm     RMS over whole episodes (pooled) - the average heating load
+        #   torque_rms_run_peak_Nm highest value of the 1 s running RMS - what the torque_rms penalty acts on
         extras["Episode/torque_rms_max_Nm"] = torch.sqrt(self._tau_sq_sum[env_ids].sum(dim=0) / ep_time.sum()).max()
+        extras["Episode/torque_rms_run_peak_Nm"] = self._rms_run_peak[env_ids].amax(dim=1).mean()
         extras["Episode/impact_peak_bw"] = torch.mean(self._impact_peak[env_ids])
         extras["Episode/mean_power_W"] = self._energy_sum[env_ids].sum() / ep_time.sum()
         if self.rig["type"] != "vertical":
@@ -402,11 +486,22 @@ class SinglelegrobotEnv(DirectRLEnv):
         extras["Episode/touchdown_speed_ms"] = (self._td_speed_sum[env_ids].sum()
                                                 / self._touchdowns[env_ids].sum().clamp(min=1.0))
         extras["Episode_Termination/collapsed"] = torch.count_nonzero(self.reset_terminated[env_ids]).item()
+        # speed curriculum bookkeeping: only episodes that actually ran (the very first reset has length 0)
+        ran = self.episode_length_buf[env_ids] > 0
+        if self.cfg.speed_curriculum and ran.any():
+            self._curr_err_sum += (self._vel_err_sum[env_ids] / steps)[ran].sum().item()
+            self._curr_eps += int(ran.sum())
+            self._curr_collapsed += int((self.reset_terminated[env_ids] & ran).sum())
+        lo, hi = self.speed_range()
+        extras["Curriculum/speed_level"] = self.curr_level
+        extras["Curriculum/speed_cmd_slow_ms"] = hi
+        extras["Curriculum/speed_cmd_fast_ms"] = lo
         self.extras["log"] = extras
         for buf in (*self._episode_sums.values(), self._height_err_sum, self._gait_match_sum, self._swing_peak,
                     self._clear_short_sum, self._swings, self._impact_peak, self._energy_sum, self._vel_err_sum,
                     self._distance_sum, self._tau_sq_sum, self._step_energy, self._over_time,
-                    self._td_speed_sum, self._touchdowns):
+                    self._td_speed_sum, self._touchdowns, self._stance_steps, self._stance_hits,
+                    self._swing_steps, self._swing_hits, self._rms_run_peak):
             buf[env_ids] = 0.0
 
         super()._reset_idx(env_ids)
@@ -415,9 +510,16 @@ class SinglelegrobotEnv(DirectRLEnv):
         k = len(env_ids)
         self.gait_freq[env_ids] = torch.empty(k, device=self.device).uniform_(*self.cfg.gait_freq_range)
         self.swing_h[env_ids] = torch.empty(k, device=self.device).uniform_(*self.cfg.swing_height_range)
-        self.fwd_cmd[env_ids] = torch.empty(k, device=self.device).uniform_(*self.cfg.fwd_speed_range)
-        self.phase[env_ids] = 0.0
-        self.prev_stance[env_ids] = True
+        self.fwd_cmd[env_ids] = torch.empty(k, device=self.device).uniform_(*self.speed_range())
+        if self.cfg.eval_speeds:            # testing: every trial sees the same evenly spread speeds
+            speeds = torch.tensor(self.cfg.eval_speeds, device=self.device)
+            ids = torch.as_tensor(env_ids, device=self.device)
+            self.fwd_cmd[env_ids] = speeds[ids % len(speeds)]
+        if self.cfg.random_start_phase:
+            self.phase[env_ids] = torch.rand(k, device=self.device)
+        else:
+            self.phase[env_ids] = 0.0
+        self.prev_stance[env_ids] = self.phase[env_ids] < self.cfg.duty_factor
         self.push_timer[env_ids] = torch.empty(k, device=self.device).uniform_(*self.cfg.push_interval_s)
         self.actions[env_ids] = 0.0
         self.prev_actions[env_ids] = 0.0
@@ -425,11 +527,23 @@ class SinglelegrobotEnv(DirectRLEnv):
         self._since_td[env_ids] = 1.0
         self._was_contact[env_ids] = True
         self._prev_sole_vz[env_ids] = 0.0
+        self._action_hist[env_ids] = 0.0
+        self._applied_actions[env_ids] = 0.0
+        lo, hi = self.cfg.action_delay_range
+        self._delay[env_ids] = torch.randint(int(lo), int(hi) + 1, (k,), device=self.device)
 
         # ---- robot back to the start (standing pose, carriage at its start height) ----
         root = self.robot.data.default_root_state[env_ids]
         root[:, :3] += self.scene.env_origins[env_ids]
         self.robot.write_root_pose_to_sim(root[:, :7], env_ids)
         self.robot.write_root_velocity_to_sim(root[:, 7:], env_ids)
-        self.robot.write_joint_state_to_sim(self.robot.data.default_joint_pos[env_ids],
-                                            self.robot.data.default_joint_vel[env_ids], None, env_ids)
+        joint_pos = self.robot.data.default_joint_pos[env_ids].clone()
+        if self.cfg.init_joint_noise > 0.0:     # small random offset on hip and knee, kept inside the joint limits
+            noise = torch.empty(k, len(self.dof_idx), device=self.device).uniform_(
+                -self.cfg.init_joint_noise, self.cfg.init_joint_noise)
+            limits = self.robot.data.soft_joint_pos_limits[env_ids][:, self.dof_idx]
+            joint_pos[:, self.dof_idx] = torch.clamp(joint_pos[:, self.dof_idx] + noise, limits[..., 0], limits[..., 1])
+        if self.cfg.random_start_yaw and self.rig["type"] == "boom":   # anywhere on the circle, not one spot
+            yaw_idx = self.robot.find_joints("pz_yaw")[0][0]
+            joint_pos[:, yaw_idx] = torch.empty(k, device=self.device).uniform_(-math.pi, math.pi)
+        self.robot.write_joint_state_to_sim(joint_pos, self.robot.data.default_joint_vel[env_ids], None, env_ids)

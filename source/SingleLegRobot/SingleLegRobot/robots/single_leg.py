@@ -8,8 +8,8 @@ from isaaclab.assets import ArticulationCfg
 URDF_PATH = os.path.join(os.path.dirname(__file__), "data", "2DOFSinglelegmodel.urdf")
 MOUNT_HEIGHT = 0.0                      # the rig's base sits on the ground [m]
 
-STIFFNESS = 42.0                        # PD position gain [N*m/rad]
-DAMPING = 3.5                           # PD velocity gain [N*m*s/rad]
+STIFFNESS = 20.0                        # PD position gain [N*m/rad]
+DAMPING = 0.5                           # PD velocity gain [N*m*s/rad]
 EFFORT_LIMIT = 15                    # motor torque limit [Nm]
 VELOCITY_LIMIT = 363 * (2 * 3.14159 / 60)   # motor velocity limit [rad/s]
 ARMATURE = 0.006
@@ -25,13 +25,13 @@ _JOINTS = {j.get("name"): j for j in ET.parse(URDF_PATH).getroot().findall("join
 # (the housing turned 90 deg about the hip axis, so the hip angle shifts by 90 deg too)
 _mount_rpy = [float(v) for v in _JOINTS["mount_joint"].find("origin").get("rpy").split()]
 _bracket_back = abs(_mount_rpy[1] + 1.5708) < 0.01
-DEFAULT_JOINT_POSITIONS = {"hip_joint": -0.771 if _bracket_back else 0.80, "knee_joint": 0.85}
+DEFAULT_JOINT_POSITIONS = {"hip_joint": -0.623 if _bracket_back else 0.80, "knee_joint": 1.10}
 
 # starting pose: the leg in its standing pose + (boom rig) the boom tilted down 0.04 rad so the foot starts on
 # the ground instead of dropping 6 cm at every reset (1.5 m x sin 0.04 = 6 cm)
 INIT_JOINT_POS = dict(DEFAULT_JOINT_POSITIONS)
 if "pz_pitch" in _JOINTS:
-    INIT_JOINT_POS.update({"pz_pitch": 0.1203, "pz_level": -0.1203})
+    INIT_JOINT_POS.update({"pz_pitch": 0.1378, "pz_level": -0.1378})
 
 
 def count_moving_joints() -> int:
@@ -53,18 +53,14 @@ ACTUATORS = {
     # ),
     "leg_motors": DCMotorCfg(
         joint_names_expr=["(?!pz_).*"],     # hip + knee only
-        saturation_effort=18.25,            # [N·m] stall torque: where the torque-speed line starts
-        effort_limit=15.0,                  # [N·m] driver peak limit at 24 V
-        velocity_limit=33.0,                # [rad/s] no-load speed (estimate for 24 V; ~19 if star-wound at 24 V)
+        saturation_effort=15.00,            # [N·m] stall torque: where the torque-speed line starts
+        effort_limit=5.46,                  # [N·m] driver peak limit at 24 V
+        velocity_limit=VELOCITY_LIMIT,                # [rad/s] no-load speed (estimate for 24 V; ~19 if star-wound at 24 V)
         stiffness=STIFFNESS,
         damping=DAMPING,
         armature=ARMATURE,
     ),
-    "slider": ImplicitActuatorCfg(
-        joint_names_expr=["pz_(?!level).*"],    # free rig joints (slider / boom yaw + pitch), NOT the leveler
-        stiffness=0.0,                          # no motor: free to move
-        damping=0.05,                           # a little friction
-    ),
+  
 }
 if "pz_level" in _JOINTS:
     # the boom's parallelogram linkage: the env sets its target to -pitch every step, so the leg stays upright.

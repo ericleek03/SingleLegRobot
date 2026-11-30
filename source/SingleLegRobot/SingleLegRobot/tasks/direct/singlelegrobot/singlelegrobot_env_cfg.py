@@ -3,22 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""One leg of the dog HOPPING FORWARD around the RADIAL BOOM (2DOFSinglelegmodel_boom.urdf from
-scripts/make_boom_urdf.py: rotating base + hinged arm + tip linkage + 6.8 kg counterweight).
-Like the real boom, nothing holds the leg up between pushes (support_mode="none"): it must hop - push off, fly,
-land - while travelling round the circle at the commanded speed. The counterweight is in the URDF.
-The env detects the rig from the URDF, so the same files also run the rails URDF (pz_x + pz_z) and the vertical
-slider (pz_z only; then set fwd_speed_range = (0, 0) and rew_track_vel = 0). For a supported trot instead:
-support_mode="active", duty_factor=0.55, height_mode="level".
-
-The carriage carries this leg's share of the dog. A gait clock sets stance / swing. During swing, a virtual
-"other legs" force holds the carriage up and keeps it moving at the commanded speed (support_mode="active"),
-like the diagonal pair does in a real trot. During stance this leg carries its share and pushes the body forward.
-Each episode commands a speed, step frequency and swing height, so the leg learns the range the dog will use.
-
-Rewards below are STAGE 1 (learn to trot). Stage 2 (efficiency), resume with:
-    env.rew_energy=-0.02 env.rew_impact=-0.1 env.rew_foot_slip=-20.0 env.rew_action_rate=-0.02
-"""
 
 from isaaclab.assets import ArticulationCfg
 from isaaclab.envs import DirectRLEnvCfg, mdp
@@ -31,7 +15,6 @@ from isaaclab.utils import configclass
 
 from SingleLegRobot.robots.single_leg import SINGLE_LEG_CONFIG
 
-LEG_MASS = 2.05     # base_link + hip_link + knee_link + foot_link [kg], from the URDF
 
 
 @configclass
@@ -43,8 +26,8 @@ class EventCfg:
         params={"asset_cfg": SceneEntityCfg("robot", joint_names=["hip_joint", "knee_joint"]),
                 "armature_distribution_params": (0.5, 1.7), "operation": "scale"},
     )
-    # carriage = this leg's share of the dog (minus the leg itself), +-payload_range. The env fills in the numbers
-    # from body_mass / load_share / payload_range, so command-line overrides of those work.
+    # carriage (mount_link) mass: the env fills in the numbers from rig_load_kg / mount_mass / body_mass (see the
+    # "load at the leg" section of the env cfg), so command-line overrides of those work.
     carriage_mass = EventTerm(
         func=mdp.randomize_rigid_body_mass, mode="startup",
         params={"asset_cfg": SceneEntityCfg("robot", body_names=["mount_link"]),
@@ -65,6 +48,38 @@ class EventCfg:
 
 
 @configclass
+class RewardCfg:
+    """Reward weights and shapes (per second unless noted; rew_height is the fixed reference).
+    Override from the command line as env.rewards.<name>=<value>."""
+
+    # ---- task terms (positive) ----
+    rew_height = 2.0                   # exp(-dz^2 / height_sigma^2): carry the load
+    height_mode = "floor"              # "floor": only sagging below stand_z costs (hopping) | "level": keep level (trot)
+    height_sigma = 0.04                # [m] 2 cm off still scores 78 %
+    rew_gait = 4.0                     # foot down/up when the clock says stance/swing
+    rew_clearance = 4.0                # foot follows a smooth swing arc up to the commanded height
+    clearance_sigma = 0.03             # [m] (was 0.05: so wide that a foot that never lifted earned 60-88 %)
+    clearance_airborne_only = True     # pay clearance only while the foot is off the ground, never for standing
+    rew_track_vel = 3.0                # planar: exp(-(vx - cmd)^2 / vel_sigma^2). 0 on the vertical slider.
+    vel_sigma = 0.15                   # [m/s] narrow on purpose: fine accuracy once the speed is close
+    rew_progress = 2.0                 # min(speed / command, 1): pays for ANY speed toward the command, so moving
+                                       # beats standing even when track_vel is still ~0 (error > 0.45 m/s pays 0)
+    # ---- penalties (negative) ----
+    rew_energy = -0.002                # per J of battery energy (not per second). Stage 2: -0.02
+    rew_impact = -0.05                 # per (load weight) of foot force above impact_threshold_bw. Stage 2: -0.1
+    impact_threshold_bw = 5.0          # [x the leg's static load] force above this is penalised. Hopping at duty 0.4
+                                       # peaks near 4x load, so 5x only catches real spikes. (Was 2.5 x the 12 kg dog,
+                                       # which is the same force in the dog-load test: 2.5 x 12 = 5 x 6 kg.)
+    rew_foot_slip = -5.0               # per m/s of sole sliding while in contact. Stage 2: -20
+    rew_action_rate = -0.02            # smooth commands. Stage 2: -0.02
+    rew_collapse = -5.0                # once, when it collapses
+    # ---- motor torque (limit and windows are in the env cfg) ----
+    rew_torque_rms = -0.3              # per (N·m over the rating)^2 per second, running RMS
+    rew_torque_peak = -0.05            # per (N·m over the rating)^2 per second, instantaneous, outside impacts
+    rew_touchdown = -2.0               # per landing, x (downward foot speed just before contact)^2
+
+
+@configclass
 class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     # ---- env ----
     decimation = 4                     # 200 Hz physics, 50 Hz policy
@@ -82,6 +97,7 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
         prim_path="/World/envs/env_.*/Robot/.*", update_period=0.0, history_length=3, track_air_time=True
     )
     events: EventCfg = EventCfg()
+    rewards: RewardCfg = RewardCfg()
 
     # ---- control / robot ----
     dof_names = ["(?!pz_).*"]          # leg joints only, never the slider
@@ -92,12 +108,18 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     foot_radius = 0.025                # [m]
     contact_threshold = 1.0            # [N] foot force above this = on the ground
 
-    # ---- the dog this leg belongs to ----
-    body_mass = 12.0                   # [kg] planned dog mass
-    load_share = 0.5                   # trot: 2 legs in stance -> each carries ~half the dog
-    payload_range = (0.8, 1.2)         # carriage mass randomised to 80..120 %
-    mount_mass = None                  # None: dog-load test (the leg carries load_share x body_mass)
-                                       # a number [kg]: your real mount hardware, so the counterweight lightens it
+    # ---- load at the leg (static weight on the foot when standing). First match wins: ----
+    #   1. rig_load_kg  a number: MEASURED on the real rig - stand the leg on a bathroom scale in its standing pose,
+    #                   counterweight on, boom free to tilt; the reading is the load. Best for sim-to-real.
+    #   2. mount_mass   a number: the hardware at the end of the boom besides the leg [kg]; the URDF's boom and
+    #                   counterweight lighten it. 0.3 = the URDF's mount_link -> about 1.7 kg on the foot.
+    #   3. both None:   dog-load test - the leg carries load_share x body_mass (6 kg), as a dog's leg would.
+    #                   Needs more torque than the GIM8108-6 can give continuously; use it only as a study.
+    rig_load_kg = None                 # [kg] measured scale reading
+    mount_mass = 0.3                   # [kg]
+    body_mass = 12.0                   # [kg] planned dog mass (dog-load test only)
+    load_share = 0.5                   # trot: 2 legs in stance -> each carries ~half the dog (dog-load test only)
+    payload_range = (0.9, 1.1)         # total load at the leg randomised to 90..110 % (any of the three modes)
     stand_z = -0.1661                  # [m] body drop from the pivot height (0.4318) to standing (hip 0.2657 m up);
                                        #     check with zero_agent, the leg sags a little
     collapse_drop = 0.10               # [m] carriage more than this below stand_z = collapsed
@@ -120,34 +142,45 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
                                        # per stance (weight / duty). Lower it (e.g. 0.35) only with "active".
     fwd_speed_range = (-1.2, -0.6)     # [m/s] commanded forward speed (planar rig). Flip the sign if the leg looks
                                        #       "backwards-kneed" compared with how it sits on the dog
+    # automatic speed curriculum: commands start slow and widen toward fwd_speed_range as the leg learns.
+    # The range is a blend: level 0 = speed_curriculum_start, level 1 = fwd_speed_range. Every
+    # speed_curriculum_interval_s of sim time, the level goes up by speed_curriculum_step if the episodes that ended
+    # since the last check had a mean speed error below speed_curriculum_err and few collapses. Logged as Curriculum/*.
+    speed_curriculum = True            # False = always sample from fwd_speed_range (eval_policy.py turns it off)
+    speed_curriculum_start = (-0.3, -0.05)    # [m/s] first commands (same sign as fwd_speed_range)
+    speed_curriculum_level = 0.0       # starting level; 1.0 to resume an already-trained policy at the full range
+    speed_curriculum_step = 0.1        # level added per promotion: 10 promotions to reach fwd_speed_range
+    speed_curriculum_err = 0.15        # [m/s] promote when the mean speed error is below this ...
+    speed_curriculum_max_collapse = 0.1   # ... and under 10 % of finished episodes collapsed
+    speed_curriculum_interval_s = 10.0    # [s of sim time] between checks (500 policy steps, ~21 PPO iterations)
+    eval_speeds: list | None = None    # None = random speeds (training). A list = fixed test speeds: env i gets
+                                       # eval_speeds[i % len] (set by scripts/rsl_rl/eval_policy.py)
 
     # ---- motor limits (GIM8108-6, 24 V: 5.46 N·m continuous, 15 N·m peak) ----
-    torque_rms_limit = 5.46            # [N·m] continuous rating, used by both torque terms
+    torque_rms_limit = 5.46            # [N·m] continuous rating, used by both torque terms (weights in RewardCfg)
     torque_rms_window_s = 1.0          # [s] running-RMS window (stand-in for motor heating)
-    rew_torque_rms = -0.3              # per (N·m over the rating)^2 per second, running RMS
-    rew_torque_peak = -0.05            # per (N·m over the rating)^2 per second, instantaneous, outside impacts
     impact_window_s = 0.04             # [s] after each touchdown where torque spikes are allowed
-    rew_touchdown = -2.0               # per landing, x (downward foot speed just before contact)^2
+    # ---- sim-to-real: sensor noise and control delay (set both to 0 to train in a perfect world) ----
+    action_delay_range = (0, 1)        # [policy steps of 20 ms] each episode applies actions this many steps late
+                                       # (sampled per env per episode): 0-20 ms. Raise once the real loop is measured
+    obs_noise_scale = 1.0              # 0 = no noise; 1.0 = the per-signal standard deviations below
+    noise_joint_pos = 0.01             # [rad]
+    noise_joint_vel = 0.3              # [rad/s]
+    noise_body_z = 0.005               # [m]
+    noise_body_vz = 0.05               # [m/s]
+    noise_body_vx = 0.05               # [m/s]
+
+    # ---- start of each episode ----
+    init_joint_noise = 0.05            # [rad] random offset on hip and knee at reset (0 = always the same pose)
+    random_start_phase = True          # start each episode at a random point of the step cycle, not always stance
+    random_start_yaw = True
     # ---- disturbances ----
     push_vel = 0.0                     # [m/s] random kick to the carriage's vertical speed; 0 = off (try 0.3 later)
     push_interval_s = (3.0, 6.0)       # [s] time between kicks
 
-    # ---- rewards (per second unless noted; rew_height is the fixed reference) ----
-    rew_height = 2.0                   # exp(-dz^2 / height_sigma^2): carry the load
-    height_mode = "floor"              # "floor": only sagging below stand_z costs (hopping) | "level": keep level (trot)
-    height_sigma = 0.04                # [m] 2 cm off still scores 78 %
-    rew_gait = 4.0                     # foot down/up when the clock says stance/swing
-    rew_clearance = 4.0                # foot follows a smooth swing arc up to the commanded height
-    clearance_sigma = 0.05             # [m] wide: any lift of the foot already pays
-    rew_energy = -0.002                # per J of battery energy (not per second). Stage 2: -0.02
-    rew_impact = -0.05                 # touchdown force above impact_threshold_bw (dog body weights). Stage 2: -0.1
-    impact_threshold_bw = 2.5
-    rew_foot_slip = -5.0               # per m/s of sole sliding while in contact. Stage 2: -20
-    rew_action_rate = -0.02           # smooth commands. Stage 2: -0.02
-    rew_collapse = -5.0                # once, when it collapses
-    rew_track_vel = 3.0                # planar: exp(-(vx - cmd)^2 / vel_sigma^2). 0 on the vertical slider
-    vel_sigma = 0.15                   # [m/s]
 
     # ---- motor energy model (GIM8108-6) ----
-    joule_coeff = 0.5                  # [W/Nm^2] copper heat = joule_coeff * torque^2 (R/Kt^2 = 0.73/1.22^2)
+    joule_coeff = 0.5                  # [W/Nm^2] copper heat = joule_coeff * torque^2 (R/Kt^2 = 0.73/1.22^2).
+                                       # Kt 1.22 N·m/A is OUTPUT-side (datasheet: 7.56 rpm/V x 48 V = 363 rpm
+                                       # after the 6:1 gearbox), so it applies directly to joint torque.
     regen = False                      # True only if the drivers return braking energy to the battery
