@@ -115,8 +115,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     env_cfg.seed = agent_cfg.seed
     env_cfg.sim.device = args_cli.device if args_cli.device is not None else env_cfg.sim.device
 
-    
-
     # specify directory for logging experiments
     log_root_path = os.path.join("logs", "rsl_rl", agent_cfg.experiment_name)
     log_root_path = os.path.abspath(log_root_path)
@@ -138,7 +136,6 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
 
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
-
 
     # convert to single-agent instance if required by the RL algorithm
     if isinstance(env.unwrapped, DirectMARLEnv):
@@ -205,7 +202,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # reset environment
     obs = env.get_observations()
     timestep = 0
-
+    env.speed_curriculum=False
+    
     base = env.unwrapped
     t, angles, speeds = [], [], []
     step = 0
@@ -225,7 +223,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
             tau = u.robot.data.applied_torque[0, u.dof_idx]
             rms = u._tau_sq_avg[0].sqrt()
             rows.append([k * u.step_dt,
-                         (rel * u.forward_dir()).sum(-1)[0].item(),   # foot ahead of hip [m]
+                         ((rel * u.forward_dir()).sum(-1) * torch.sign(u.fwd_cmd))[0].item(),   # foot AHEAD of hip in the direction of travel [m]
                          sole[0, 2].item(),                           # foot height [m]
                          float(u.foot_contact()[0]),                  # 1 = on the ground
                          q[0].item(), q[1].item(),                    # hip, knee angle [rad]

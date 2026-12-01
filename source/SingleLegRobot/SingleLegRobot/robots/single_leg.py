@@ -11,8 +11,8 @@ MOUNT_HEIGHT = 0.0                      # the rig's base sits on the ground [m]
 STIFFNESS = 20.0                        # PD position gain [N*m/rad]
 DAMPING = 0.5                           # PD velocity gain [N*m*s/rad]
 EFFORT_LIMIT = 15                    # motor torque limit [Nm]
-VELOCITY_LIMIT = 363 * (2 * 3.14159 / 60)   # motor velocity limit [rad/s]
-ARMATURE = 0.006
+VELOCITY_LIMIT = 350 * (2 * 3.14159 / 60)   # motor velocity limit [rad/s]
+ARMATURE = 0.0029
 
 if not os.path.isfile(URDF_PATH):
     raise FileNotFoundError(f"URDF file not found: {URDF_PATH}")
@@ -53,9 +53,9 @@ ACTUATORS = {
     # ),
     "leg_motors": DCMotorCfg(
         joint_names_expr=["(?!pz_).*"],     # hip + knee only
-        saturation_effort=15.00,            # [N·m] stall torque: where the torque-speed line starts
-        effort_limit=5.46,                  # [N·m] driver peak limit at 24 V
-        velocity_limit=VELOCITY_LIMIT,                # [rad/s] no-load speed (estimate for 24 V; ~19 if star-wound at 24 V)
+        saturation_effort=EFFORT_LIMIT,            # [N·m] stall torque: where the torque-speed line starts
+        effort_limit_sim=EFFORT_LIMIT,            # [N·m] torque limit for simulation
+        velocity_limit_sim=VELOCITY_LIMIT,        # [rad/s] speed limit for simulation
         stiffness=STIFFNESS,
         damping=DAMPING,
         armature=ARMATURE,

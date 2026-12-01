@@ -3,7 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-
 from isaaclab.assets import ArticulationCfg
 from isaaclab.envs import DirectRLEnvCfg, mdp
 from isaaclab.managers import EventTermCfg as EventTerm
@@ -62,6 +61,9 @@ class RewardCfg:
     clearance_airborne_only = True     # pay clearance only while the foot is off the ground, never for standing
     rew_track_vel = 3.0                # planar: exp(-(vx - cmd)^2 / vel_sigma^2). 0 on the vertical slider.
     vel_sigma = 0.15                   # [m/s] narrow on purpose: fine accuracy once the speed is close
+    rew_foot_place = 4.0               # foot follows a walking-like fore-aft path relative to the hip: lands ahead,
+                                       # sweeps back behind the hip during stance, swings forward again (see env)
+    foot_place_sigma = 0.04            # [m] how closely the foot must follow that path
     rew_progress = 2.0                 # min(speed / command, 1): pays for ANY speed toward the command, so moving
                                        # beats standing even when track_vel is still ~0 (error > 0.45 m/s pays 0)
     # ---- penalties (negative) ----
@@ -74,7 +76,7 @@ class RewardCfg:
     rew_action_rate = -0.02            # smooth commands. Stage 2: -0.02
     rew_collapse = -5.0                # once, when it collapses
     # ---- motor torque (limit and windows are in the env cfg) ----
-    rew_torque_rms = -0.3              # per (N·m over the rating)^2 per second, running RMS
+    rew_torque_rms = -0.5              # per (N·m over the rating)^2 per second, running RMS
     rew_torque_peak = -0.05            # per (N·m over the rating)^2 per second, instantaneous, outside impacts
     rew_touchdown = -2.0               # per landing, x (downward foot speed just before contact)^2
 
@@ -173,7 +175,8 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     # ---- start of each episode ----
     init_joint_noise = 0.05            # [rad] random offset on hip and knee at reset (0 = always the same pose)
     random_start_phase = True          # start each episode at a random point of the step cycle, not always stance
-    random_start_yaw = True
+    random_start_yaw = True            # start each episode at a random angle around the boom's circle
+
     # ---- disturbances ----
     push_vel = 0.0                     # [m/s] random kick to the carriage's vertical speed; 0 = off (try 0.3 later)
     push_interval_s = (3.0, 6.0)       # [s] time between kicks

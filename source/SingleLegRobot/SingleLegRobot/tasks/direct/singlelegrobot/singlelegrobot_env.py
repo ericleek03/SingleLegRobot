@@ -82,6 +82,7 @@ class SinglelegrobotEnv(DirectRLEnv):
             self.push_dof, self.push_gain = self.robot.find_joints("pz_z")[0][0], 1.0
         self.foot_id = self._contact.find_bodies(self.cfg.foot_body)[0][0]
         self.foot_body_idx = self.robot.find_bodies(self.cfg.foot_body)[0][0]
+        self.hip_body_idx = self.robot.find_bodies("hip_link")[0][0]        # its frame sits on the hip axis
         self.mount_body_idx = self.robot.find_bodies("mount_link")[0][0]
         tip_ids = self.robot.find_bodies(TIP_BODIES)[0]
 
@@ -129,6 +130,10 @@ class SinglelegrobotEnv(DirectRLEnv):
         self._over_time = torch.zeros(n, device=self.device)              # time above the rating outside impacts
         self._td_speed_sum = torch.zeros(n, device=self.device)
         self._touchdowns = torch.zeros(n, device=self.device)
+        # where the foot lands and lifts off, relative to the hip along the direction of travel (+ = ahead)
+        self._td_x_sum = torch.zeros(n, device=self.device)
+        self._lo_x_sum = torch.zeros(n, device=self.device)
+        self._liftoffs = torch.zeros(n, device=self.device)
         # balanced accuracy of contact vs clock (Optuna score): hits and counts in stance and in swing separately
         self._stance_steps = torch.zeros(n, device=self.device)
         self._stance_hits = torch.zeros(n, device=self.device)
@@ -359,6 +364,17 @@ class SinglelegrobotEnv(DirectRLEnv):
             dz = torch.clamp(dz, max=0.0)
         # clearance only in swing, and (by default) only while the foot is actually off the ground
         clear_mask = (swing & ~contact).float() if self.cfg.rewards.clearance_airborne_only else swing.float()
+        # foot placement: a walking-like fore-aft path for the foot, measured from the hip along the direction of
+        # travel (+ = ahead). With a planted foot and the body moving at the commanded speed v, the foot slides back
+        # under the hip by L = v x stance time. So the reference is Raibert's symmetric stance:
+        #   stance: land L/2 ahead, move back linearly, lift off L/2 behind
+        #   swing:  bring the foot from L/2 behind back to L/2 ahead (smooth cosine, slow at both ends)
+        travel = self.forward_dir() * torch.sign(self.fwd_cmd).unsqueeze(-1)        # unit vector of actual travel
+        foot_x = ((sole_pos - self.robot.data.body_link_pos_w[:, self.hip_body_idx]) * travel).sum(dim=-1)
+        sweep = self.fwd_cmd.abs() * self.cfg.duty_factor / self.gait_freq.clamp(min=0.1)   # L [m]
+        s_st = (self.phase / self.cfg.duty_factor).clamp(0.0, 1.0)                   # progress through stance 0..1
+        x_ref = torch.where(stance, sweep * (0.5 - s_st), sweep * (-0.5 + 0.5 * (1.0 - torch.cos(math.pi * s))))
+        foot_place = torch.exp(-torch.square(foot_x - x_ref) / self.cfg.rewards.foot_place_sigma**2)
         # progress: share of the commanded speed reached, 0..1 (moving the wrong way or standing = 0)
         progress = torch.clamp(vx * torch.sign(self.fwd_cmd) / self.fwd_cmd.abs().clamp(min=0.05), 0.0, 1.0)
         rewards = {
@@ -374,6 +390,7 @@ class SinglelegrobotEnv(DirectRLEnv):
             "collapse": self.reset_terminated.float() * self.cfg.rewards.rew_collapse,
             "track_vel": torch.exp(-torch.square(vx - self.fwd_cmd) / self.cfg.rewards.vel_sigma**2) * self.cfg.rewards.rew_track_vel * dt,
             "progress": progress * self.cfg.rewards.rew_progress * dt,
+            "foot_place": foot_place * self.cfg.rewards.rew_foot_place * dt,
             "torque_rms": (over**2).sum(dim=1) * self.cfg.rewards.rew_torque_rms * dt,
             "torque_peak": peak_cost * self.cfg.rewards.rew_torque_peak * dt,        # above the rating outside impacts
             "touchdown": torch.square(td_speed) * self.cfg.rewards.rew_touchdown,    # once per landing, so no dt
@@ -407,6 +424,10 @@ class SinglelegrobotEnv(DirectRLEnv):
         self._over_time += ((tau_over.amax(dim=1) > 0) & ~in_impact).float() * dt
         self._td_speed_sum += td_speed
         self._touchdowns += landed.float()
+        lifted = ~contact & self._was_contact
+        self._td_x_sum += foot_x * landed.float()
+        self._lo_x_sum += foot_x * lifted.float()
+        self._liftoffs += lifted.float()
         self.prev_stance = stance.clone()
         self._was_contact = contact.clone()
         self._prev_sole_vz = sole_vel[:, 2].clone()
@@ -485,6 +506,11 @@ class SinglelegrobotEnv(DirectRLEnv):
         extras["Episode/torque_over_frac"] = torch.mean(self._over_time[env_ids] / ep_time)   # want ~0
         extras["Episode/touchdown_speed_ms"] = (self._td_speed_sum[env_ids].sum()
                                                 / self._touchdowns[env_ids].sum().clamp(min=1.0))
+        # walking-like motion check: lands AHEAD of the hip (+), lifts off BEHIND it (+ here means behind)
+        extras["Episode/foot_land_ahead_cm"] = 100 * (self._td_x_sum[env_ids].sum()
+                                                      / self._touchdowns[env_ids].sum().clamp(min=1.0))
+        extras["Episode/foot_liftoff_behind_cm"] = -100 * (self._lo_x_sum[env_ids].sum()
+                                                           / self._liftoffs[env_ids].sum().clamp(min=1.0))
         extras["Episode_Termination/collapsed"] = torch.count_nonzero(self.reset_terminated[env_ids]).item()
         # speed curriculum bookkeeping: only episodes that actually ran (the very first reset has length 0)
         ran = self.episode_length_buf[env_ids] > 0
@@ -500,7 +526,8 @@ class SinglelegrobotEnv(DirectRLEnv):
         for buf in (*self._episode_sums.values(), self._height_err_sum, self._gait_match_sum, self._swing_peak,
                     self._clear_short_sum, self._swings, self._impact_peak, self._energy_sum, self._vel_err_sum,
                     self._distance_sum, self._tau_sq_sum, self._step_energy, self._over_time,
-                    self._td_speed_sum, self._touchdowns, self._stance_steps, self._stance_hits,
+                    self._td_speed_sum, self._touchdowns, self._td_x_sum, self._lo_x_sum, self._liftoffs,
+                    self._stance_steps, self._stance_hits,
                     self._swing_steps, self._swing_hits, self._rms_run_peak):
             buf[env_ids] = 0.0
 

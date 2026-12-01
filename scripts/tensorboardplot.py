@@ -77,6 +77,7 @@ report_tags = [
     "Train/mean_episode_length",
     "Episode/mean_speed_ms",
     "Episode/torque_rms_max_Nm",
+    "Curriculum/speed_level",
 ]
 
 def export_tags(tags, group_name, show=False):
