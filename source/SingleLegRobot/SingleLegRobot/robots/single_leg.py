@@ -8,10 +8,11 @@ from isaaclab.assets import ArticulationCfg
 URDF_PATH = os.path.join(os.path.dirname(__file__), "data", "2DOFSinglelegmodel.urdf")
 MOUNT_HEIGHT = 0.0                      # the rig's base sits on the ground [m]
 
-STIFFNESS = 20.0                        # PD position gain [N*m/rad]
-DAMPING = 0.5                           # PD velocity gain [N*m*s/rad]
-EFFORT_LIMIT = 15                    # motor torque limit [Nm]
-VELOCITY_LIMIT = 350 * (2 * 3.14159 / 60)   # motor velocity limit [rad/s]
+STIFFNESS = 42.0                        # PD position gain [N*m/rad]
+DAMPING = {"hip_joint": 1.5, "knee_joint":1.0}                         # PD velocity gain [N*m*s/rad]
+EFFORT_LIMIT = 15.0
+SATURATION_EFFORT = 15.53                    # motor torque limit [Nm]
+VELOCITY_LIMIT = 323 * (2 * 3.14159 / 60)   # motor velocity limit [rad/s]
 ARMATURE = 0.0029
 
 if not os.path.isfile(URDF_PATH):
@@ -51,14 +52,14 @@ ACTUATORS = {
     #     effort_limit_sim=EFFORT_LIMIT,
     #     velocity_limit_sim=VELOCITY_LIMIT,
     # ),
-    "leg_motors": DCMotorCfg(
-        joint_names_expr=["(?!pz_).*"],     # hip + knee only
-        saturation_effort=EFFORT_LIMIT,            # [N·m] stall torque: where the torque-speed line starts
-        effort_limit_sim=EFFORT_LIMIT,            # [N·m] torque limit for simulation
-        velocity_limit_sim=VELOCITY_LIMIT,        # [rad/s] speed limit for simulation
-        stiffness=STIFFNESS,
-        damping=DAMPING,
-        armature=ARMATURE,
+        "leg_motors": DCMotorCfg(
+        joint_names_expr=["(?!pz_).*"],
+        saturation_effort=SATURATION_EFFORT,     # 15 N·m stall torque
+        effort_limit=EFFORT_LIMIT,          # motor-model cap; the env switches it 15 / 5.46 by the gait clock
+        velocity_limit=VELOCITY_LIMIT,      # 350 rpm = 36.65 rad/s (DCMotor requires this)
+        effort_limit_sim=1e9,      # physics-solver limit
+        velocity_limit_sim = 1e9,
+        stiffness=STIFFNESS, damping=DAMPING, armature=ARMATURE,
     ),
     "slider": ImplicitActuatorCfg(
         joint_names_expr=["pz_(?!level).*"],    # free rig joints (boom yaw + pitch), NOT the leveler
@@ -83,7 +84,7 @@ SINGLE_LEG_CONFIG = ArticulationCfg(
         merge_fixed_joints=False,
         activate_contact_sensors=True,
         joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
-            gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(stiffness=STIFFNESS, damping=DAMPING)
+            gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(stiffness=STIFFNESS, damping=1.0)
         ),
         rigid_props=sim_utils.RigidBodyPropertiesCfg(max_depenetration_velocity=1.0),
         collision_props=sim_utils.CollisionPropertiesCfg(contact_offset=0.005, rest_offset=0.0),

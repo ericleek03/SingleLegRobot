@@ -34,6 +34,8 @@ parser.add_argument(
     help="Use the pre-trained checkpoint from Nucleus.",
 )
 parser.add_argument("--real-time", action="store_true", default=False, help="Run in real-time, if possible.")
+parser.add_argument("--snapshots", action="store_true", default=False, help=
+                    "Enable snapshots and camera recording for the task.")
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
 # append AppLauncher cli args
@@ -41,7 +43,7 @@ AppLauncher.add_app_launcher_args(parser)
 # parse the arguments
 args_cli, hydra_args = parser.parse_known_args()
 # always enable cameras to record video
-if args_cli.video:
+if args_cli.video or args_cli.snapshots:
     args_cli.enable_cameras = True
 
 # clear out sys.argv for Hydra
@@ -94,6 +96,33 @@ from isaaclab_tasks.utils import get_checkpoint_path
 from isaaclab_tasks.utils.hydra import hydra_task_config
 
 import SingleLegRobot.tasks  # noqa: F401
+import isaaclab.sim as sim_utils
+from isaaclab.sensors import CameraCfg
+
+from PIL import Image
+
+def front_camera_cfg() -> CameraCfg:
+    """Return a camera configuration for the front camera."""
+    return CameraCfg(
+        prim_path="{ENV_REGEX_NS}/front_camera",
+        update_period=0.0,
+        height=240,
+        width=320,
+        data_types=["rgb", "depth", "normals"],
+        spawn=sim_utils.PinholeCameraCfg(
+            focal_length=24.0,
+            horizontal_aperture=20.995,
+            clipping_range=(0.1, 10.0),
+        ),
+        offset=CameraCfg.OffsetCfg(
+            pos=(0.0, -1.5, 0.5),
+            rot=(0.7071, 0.0, 0.0, 0.7071),
+            convention = "world",
+        ),
+    )
+
+
+
 
 
 @hydra_task_config(args_cli.task, args_cli.agent)
@@ -134,12 +163,18 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # set the log directory for the environment (works for all environment types)
     env_cfg.log_dir = log_dir
 
+
+    # add camera to the scene before the environment is created (otherwise the camera will not be available)
+    if args_cli.snapshots:
+        env_cfg.scene.front_camera = front_camera_cfg()
     # create isaac environment
     env = gym.make(args_cli.task, cfg=env_cfg, render_mode="rgb_array" if args_cli.video else None)
 
     # convert to single-agent instance if required by the RL algorithm
     if isinstance(env.unwrapped, DirectMARLEnv):
         env = multi_agent_to_single_agent(env)
+
+
 
     # wrap for video recording
     if args_cli.video:
@@ -202,21 +237,39 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # reset environment
     obs = env.get_observations()
     timestep = 0
-    env.speed_curriculum=False
-    
+
     base = env.unwrapped
     t, angles, speeds = [], [], []
     step = 0
     # ---- record foot + joints at one gait frequency ----
-    FREQ = 3.0
+    FREQ = 2.5
+    SPEED = -0.9          # [m/s] commanded speed for the recording (inside fwd_speed_range); set like FREQ so the
+                          # speed curriculum can't make playback slow
     u = env.unwrapped
     hip = u.robot.find_bodies("hip_link")[0][0]
     rows = []
+    u.curr_level = 1.0    # any reset during the recording also samples from the full speed range
+    print(f"[INFO] recording at {FREQ} Hz and {SPEED} m/s")
+    if args_cli.snapshots:
+        snap_dir = os.path.join("logs", "results",
+                                os.path.basename(log_dir), "snapshots")
+        os.makedirs(snap_dir, exist_ok=True)
+                
+        print(f"[INFO] saving snapshots to {os.path.abspath(snap_dir)}")
     for k in range(400):                                   # 400 x 0.02 s = 8 s
         with torch.inference_mode():
             u.gait_freq[:] = FREQ
+            u.fwd_cmd[:] = SPEED
+            if args_cli.snapshots:
+                # keep the camera 1 m to the side of the hip, looking at mid-leg
+                hip_pos = u.robot.data.body_link_pos_w[:, hip]
+                fwd = u.forward_dir()                                   # direction of travel (N, 3)
+                up = torch.zeros_like(fwd); up[:, 2] = 1.0
+                side = torch.nn.functional.normalize(torch.cross(fwd, up, dim=-1), dim=-1)
+                u.scene["front_camera"].set_world_poses_from_view(hip_pos + 1.0 * side + 0.1 * up,
+                                                                  hip_pos - 0.2 * up)
             obs, _, _, _ = env.step(policy(obs))
-            sole, _ = u.sole_state()
+            sole, sole_vel = u.sole_state()
             rel = sole - u.robot.data.body_link_pos_w[:, hip]
             q = u.robot.data.joint_pos[0, u.dof_idx]
             qd = u.robot.data.joint_vel[0, u.dof_idx]
@@ -229,21 +282,29 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
                          q[0].item(), q[1].item(),                    # hip, knee angle [rad]
                          qd[0].item(), qd[1].item(),                  # hip, knee speed [rad/s]
                          tau[0].item(), tau[1].item(),
-                         rms[0].item(), rms[1].item()])                
-                        
+                         rms[0].item(), rms[1].item(),
+                         u.phase[0].item(),                           # gait clock 0..1 (stance first)
+                         u.fwd_cmd[0].item(),                         # commanded speed [m/s]
+                         u.slider_vx()[0].item(),                     # actual body speed [m/s] (same sign)
+                         (sole_vel[0, :2].norm() * u.foot_contact()[0].float()).item()])   # foot sliding while down [m/s]                
+            if args_cli.snapshots and 300  <=k <320:
+                snap_path = os.path.join(snap_dir, f"step_{k:04d}.png")
+                rgb = u.scene["front_camera"].data.output["rgb"][0, ..., :3].cpu().numpy()
+                Image.fromarray(rgb).save(snap_path)
+                
+                
         # ---- save CSV + plot into logs/results/<run>/trajectories/ ----
     run = os.path.basename(log_dir)                       # the training run this policy came from
     out_dir = os.path.join("logs", "results", run, "trajectories")
     os.makedirs(out_dir, exist_ok=True)
     out_csv = os.path.join(out_dir, f"foot_{FREQ}Hz_{time.strftime('%Y%m%d_%H%M%S')}.csv")
     np.savetxt(out_csv, rows, delimiter=",", comments="",
-               header="t,foot_x,foot_z,contact,hip_angle,knee_angle,hip_speed,knee_speed,hip_torque,knee_torque,hip_torque_rms,knee_torque_rms")
+               header="t,foot_x,foot_z,contact,hip_angle,knee_angle,hip_speed,knee_speed,hip_torque,knee_torque,hip_torque_rms,knee_torque_rms,phase,speed_cmd,body_speed,foot_slip")
     print(f"saved {out_csv}")
 
                                        # PNG with the same name, next to the CSV
-    np.savetxt(out_csv, rows, delimiter=",", comments="",
-               header="t,foot_x,foot_z,contact,hip_angle,knee_angle,hip_speed,knee_speed,hip_torque,knee_torque,hip_torque_rms,knee_torque_rms")
-    print(f"saved {out_csv}")
+   
+    
     # simulate environment
     while simulation_app.is_running():
         start_time = time.time()
