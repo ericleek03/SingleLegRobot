@@ -79,7 +79,7 @@ class SinglelegrobotEnv(DirectRLEnv):
                              f"({base:.2f} kg). Check the scale reading, or the counterweight in the URDF.")
         cfg.events.carriage_mass.params["mass_distribution_params"] = (max(lo * target - base, MIN_CARRIAGE),
                                                                        max(hi * target - base, MIN_CARRIAGE))
-        if self.rig["type"] != "boom":
+        if "pz_yaw" not in open(cfg.robot_cfg.spawn.asset_path).read():   # no boom joints in this URDF
             cfg.events.boom_friction = None
         super().__init__(cfg, render_mode, **kwargs)
 

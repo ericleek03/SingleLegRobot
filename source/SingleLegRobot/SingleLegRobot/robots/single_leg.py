@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg, DCMotorCfg
 from isaaclab.assets import ArticulationCfg
-
+from .GIM8108 import GIM8108Cfg
 URDF_PATH = os.path.join(os.path.dirname(__file__), "data", "2DOFSinglelegmodel.urdf")
 MOUNT_HEIGHT = 0.0                      # the rig's base sits on the ground [m]
 
@@ -44,23 +44,28 @@ def count_moving_joints() -> int:
 NUM_MOVING_JOINTS = count_moving_joints()
 
 ACTUATORS = {
-    # "leg_motors": ImplicitActuatorCfg(
-    #     joint_names_expr=["(?!pz_).*"],         # every joint EXCEPT the rig (pz_...)
-    #     stiffness=STIFFNESS,
-    #     damping=DAMPING,
-    #     armature=ARMATURE,
-    #     effort_limit_sim=EFFORT_LIMIT,
-    #     velocity_limit_sim=VELOCITY_LIMIT,
-    # ),
-        "leg_motors": DCMotorCfg(
-        joint_names_expr=["(?!pz_).*"],
-        saturation_effort=SATURATION_EFFORT,     # 15 N·m stall torque
-        effort_limit=EFFORT_LIMIT,          # motor-model cap; the env switches it 15 / 5.46 by the gait clock
-        velocity_limit=VELOCITY_LIMIT,      # 350 rpm = 36.65 rad/s (DCMotor requires this)
-        effort_limit_sim=1e9,      # physics-solver limit
-        velocity_limit_sim = 1e9,
-        stiffness=STIFFNESS, damping=DAMPING, armature=ARMATURE,
-    ),
+        "leg_motors": GIM8108Cfg(
+            joint_names_expr=["(?!pz_).*"],
+                    saturation_effort=SATURATION_EFFORT,     # 15 N·m stall torque
+                    effort_limit=EFFORT_LIMIT,          # motor-model cap; the env switches it 15 / 5.46 by the gait clock
+                    velocity_limit=VELOCITY_LIMIT,      # 350 rpm = 36.65 rad/s (DCMotor requires this)
+                    effort_limit_sim=1e9,      # physics-solver limit
+                    velocity_limit_sim = 1e9,
+                    stiffness=STIFFNESS, damping=DAMPING, armature=ARMATURE,
+                    stall_scale_range = (0.85,1.05),
+                    speed_scale_range = (0.85,1.02),
+                    coulomb_range = (0.0, 0.3),
+                    viscous_range = (0.0,0.02),
+        ),
+        # "leg_motors": DCMotorCfg(
+        # joint_names_expr=["(?!pz_).*"],
+        # saturation_effort=SATURATION_EFFORT,     # 15 N·m stall torque
+        # effort_limit=EFFORT_LIMIT,          # motor-model cap; the env switches it 15 / 5.46 by the gait clock
+        # velocity_limit=VELOCITY_LIMIT,      # 350 rpm = 36.65 rad/s (DCMotor requires this)
+        # effort_limit_sim=1e9,      # physics-solver limit
+        # velocity_limit_sim = 1e9,
+        # stiffness=STIFFNESS, damping=DAMPING, armature=ARMATURE,
+
     "slider": ImplicitActuatorCfg(
         joint_names_expr=["pz_(?!level).*"],    # free rig joints (boom yaw + pitch), NOT the leveler
         stiffness=0.0,                          # no motor: free to move

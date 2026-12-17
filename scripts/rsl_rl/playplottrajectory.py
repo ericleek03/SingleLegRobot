@@ -143,7 +143,14 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     # note: certain randomizations occur in the environment initialization so we set the seed here
     env_cfg.seed = agent_cfg.seed
     env_cfg.sim.device = args_cli.device if args_cli.device is not None else env_cfg.sim.device
-
+    # env_cfg.obs_noise_scale = 0.0          # no sensor noise, offsets or contact flips
+    # env_cfg.push_vel = 0.0                 # no kicks
+    # env_cfg.action_delay_range = (0, 0)
+    # for term in ("motor_gains", "armature", "boom_friction"):
+    #     setattr(env_cfg.events, term, None)
+    # m = env_cfg.robot_cfg.actuators["leg_motors"]
+    # m.stall_scale_range = m.speed_scale_range = (1.0, 1.0)
+    # m.coulomb_range = m.viscous_range = (0.0, 0.0)
     # specify directory for logging experiments
     log_root_path = os.path.join("logs", "rsl_rl", agent_cfg.experiment_name)
     log_root_path = os.path.abspath(log_root_path)

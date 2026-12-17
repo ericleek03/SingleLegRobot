@@ -6,8 +6,10 @@ import matplotlib.pyplot as plt
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-runs = sorted(glob.glob(os.path.join(ROOT, "logs/rsl_rl/*/")))
-log_dir = runs[-1]  # most recent run
+EXP_DIR = os.path.join(ROOT, "logs/rsl_rl/single_leg_direct")
+runs = sorted(glob.glob(os.path.join(EXP_DIR, "20*/")))   # only date-named run folders
+log_dir = runs[-1]                                        # most recent run
+print("run:", log_dir)
 print("run:", log_dir)
 event_acc = EventAccumulator(log_dir, size_guidance={"scalars": 0})  # 0 = load all points
 event_acc.Reload()

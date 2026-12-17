@@ -1,0 +1,8 @@
+{
+  "label": "GIM8108-6 / 24 V datasheet approximation / driver match unverified",
+  "voltage_v": 24.0,
+  "effort_limit_nm": 6.73,
+  "saturation_effort_nm": 15.53,
+  "no_load_rpm": 323.0,
+  "source": "https://www.steadywin.cn/pd.jsp?id=14; 24 V column of 8108-6.jpg, read 2026-11-16. Rated torque used as fixed cap; peak torque as envelope-intercept proxy; maximum output speed as no-load proxy. Voltage confirmed by user; driver/winding match and curve unvalidated."
+}

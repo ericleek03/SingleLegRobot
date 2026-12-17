@@ -1,0 +1,61 @@
+{
+  "model": "trained_dc",
+  "task": "Template-Singlelegrobot-Direct-v0",
+  "rig": {
+    "type": "boom",
+    "radius": 1.5,
+    "extra_mass": -0.36000213333333336
+  },
+  "env_class_file": "/home/admin1/SingleLegRobot/source/SingleLegRobot/SingleLegRobot/tasks/direct/singlelegrobot/singlelegrobot_env.py",
+  "env_code_sha256": "036bcd56660ba6a47517ad3db7e2f1aef8b76a1c6aaac63dc263489c5b069952",
+  "checkpoint_sha256": "290c4c815c51506c0cd1b3bd88bcba5ec8e93c11636cf991adf7e8b97e7cf9f1",
+  "asset_path": "/home/admin1/SingleLegRobot/source/SingleLegRobot/SingleLegRobot/robots/data/2DOFSinglelegmodel.urdf",
+  "asset_sha256": "9c9ca69624358f942d96c91773aa9d0a65d0d613b1e80dfdb6a599a7dbf1ac2f",
+  "saved_env_used": true,
+  "saved_agent_used": true,
+  "seed": 42,
+  "match_torque_cap": false,
+  "joint_order": [
+    "hip_joint",
+    "knee_joint"
+  ],
+  "kp": [
+    [
+      42.0,
+      42.0
+    ]
+  ],
+  "kd": [
+    [
+      3.5,
+      3.5
+    ]
+  ],
+  "effort_limit": [
+    [
+      6.730000019073486,
+      6.730000019073486
+    ]
+  ],
+  "velocity_limit": [
+    [
+      33.82448196411133,
+      33.82448196411133
+    ]
+  ],
+  "physics_dt": 0.005,
+  "policy_dt": 0.02,
+  "masses_kg": [
+    [
+      5.0,
+      0.10000000149011612,
+      8.800000190734863,
+      5.07705020904541,
+      1.2141000032424927,
+      0.4512999951839447,
+      0.15600000321865082,
+      0.22850000858306885
+    ]
+  ],
+  "notes": "Saved DC motor and task/randomization settings retained. Implicit torque is an estimate; DC torque is a model command. Telemetry is sampled at policy rate before reset."
+}

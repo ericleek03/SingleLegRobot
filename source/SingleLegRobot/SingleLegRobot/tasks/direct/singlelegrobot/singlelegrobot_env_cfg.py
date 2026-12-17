@@ -69,7 +69,7 @@ class RewardCfg:
     rew_energy = -0.002                # per J of battery energy (not per second)
     rew_impact = -0.05                 # per (x static load) of foot force above impact_threshold_bw
     impact_threshold_bw = 5.0          # [x the leg's static load]; hopping at duty 0.4 peaks near 4x
-    rew_foot_slip = -5.0               # per m/s of sole sliding while in contact
+    rew_foot_slip = -10.0               # per m/s of sole sliding while in contact
     rew_action_rate = -0.02            # smooth commands
     rew_collapse = -5.0                # once, when it collapses
     rew_torque_rms = -0.3              # per (N·m of 1 s running RMS over torque_rms_limit)^2: motor heating
@@ -105,12 +105,12 @@ class SinglelegrobotEnvCfg(DirectRLEnvCfg):
     contact_threshold = 1.0            # [N] foot force above this = on the ground
 
     # ---- the real rig: MEASURE these ----
-    rig_load_kg = None                 # [kg] static load on the foot: bathroom scale under the foot, standing pose,
+    rig_load_kg = 2.0                 # [kg] static load on the foot: bathroom scale under the foot, standing pose,
                                        #      counterweight on, boom free to tilt. Overrides mount_mass when set.
     mount_mass = 0.3                   # [kg] hardware at the end of the boom besides the leg (until rig_load_kg is
                                        #      measured); the URDF's boom + counterweight lighten it -> ~1.7 kg on the foot
     payload_range = (0.9, 1.1)         # total load randomised to 90..110 %
-    stand_z = -0.1902                  # [m] body drop from the pivot height to the standing pose (knee 1.10, hip
+    stand_z = -0.1602                  # [m] body drop from the pivot height to the standing pose (knee 1.10, hip
                                        #     -0.623 in robots/single_leg.py). Recompute if that pose changes
     start_height = 0.4318              # [m] boom pivot height (17 in)
 
